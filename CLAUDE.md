@@ -17,6 +17,23 @@ substantial work session (append a new dated section; don't rewrite prior histor
 assume production state from git history or memory alone when `PROGRESS.md` has a more current
 answer — it is written specifically to prevent re-deriving or contradicting recent work.
 
+### Update `PROGRESS.md` BEFORE commit, push or deploy
+
+When Kes says **commit**, **commit and push**, **push** or **deploy** (including "ship it" or "merge"):
+
+1. **First** append or complete the dated `PROGRESS.md` section: what changed, test results, what is
+   live now, what is not verified, and open items. Do this even if Kes does not mention it. If the
+   work is already recorded accurately, say so instead of adding a duplicate.
+2. **Include `PROGRESS.md` in the same commit** as the work. If there is nothing else to commit,
+   commit the `PROGRESS.md` update before pushing or deploying.
+3. **Only then** run the commit, push or deploy. Never write "committed", "pushed", "deployed" or
+   "verified" before it has happened.
+4. **After a deploy**, append the deploy time and live-check results (including failures and anything
+   not checked), then commit and push that note. This follow-up needs no extra approval and no redeploy.
+
+This rule does not itself authorize any action: a request to commit is not a request to push, and a
+request to push is not a request to deploy. Existing test-approval rules still apply.
+
 ---
 
 ## Branching Model
