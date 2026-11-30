@@ -79,6 +79,7 @@ _JOB_QUEUE_ATTRS: dict[str, str] = {
     "ai_cold_lead_tagging_scan":  "rq_quality_queue",
     "explorer_queue_sync":        "rq_quality_queue",
     "signup_intake_sync":         "rq_default_queue",
+    "holiday_calendar_sync":      "rq_default_queue",
 }
 
 # Per-job-type RQ work-horse timeout override, in seconds. Omitted job types
@@ -217,6 +218,7 @@ def get_job_registry() -> dict[str, object]:
     from app.worker.jobs.ai_cold_lead_tagging_jobs import ai_cold_lead_tagging_scan_job
     from app.worker.jobs.explorer_queue_jobs import explorer_queue_sync_job
     from app.worker.jobs.signup_intake_jobs import signup_intake_sync_job
+    from app.worker.jobs.holiday_calendar_jobs import holiday_calendar_sync_job
     from app.worker.jobs.voicemail_jobs import process_voicemail_tier
     from app.worker.jobs.webhook_recovery_jobs import auto_webhook_recovery_job
 
@@ -256,6 +258,8 @@ def get_job_registry() -> dict[str, object]:
         "explorer_queue_sync": explorer_queue_sync_job,
         # Refactored sign-up intake summary - hourly (spec/40)
         "signup_intake_sync": signup_intake_sync_job,
+        # Official federal holiday calendar - daily (spec/56)
+        "holiday_calendar_sync": holiday_calendar_sync_job,
     }
 
 
@@ -359,6 +363,14 @@ def run() -> None:
             logger.info("Sign-up intake sync ensured on startup")
         except Exception as exc:
             logger.warning("Could not ensure sign-up intake sync on startup: %s", exc)
+
+        # Ensure the daily federal holiday calendar sync is scheduled on startup (spec/56).
+        try:
+            from app.worker.jobs.holiday_calendar_jobs import start_holiday_calendar_sync
+            start_holiday_calendar_sync()
+            logger.info("Holiday calendar sync ensured on startup")
+        except Exception as exc:
+            logger.warning("Could not ensure holiday calendar sync on startup: %s", exc)
 
     try:
         import redis

@@ -23,6 +23,10 @@ Alert types (all thresholds settings-driven):
                           old (so sleep-carryover backlogs and same-day
                           pileups both get the full window to clear before
                           paging)
+  calling_window_violation / holiday_call_violation — (spec/56) a Cora call
+                          outside calling hours or on a no-call date. One alert
+                          and one email per problem until a person resolves it
+                          (app/services/calling_violation_alert.py)
   duplicate_rate_spike  — (not yet computable; reserved for future metric)
   new_exception         — (spec/30) one email per newly-opened exceptions row,
                           any type/severity — the per-incident counterpart to
@@ -293,6 +297,15 @@ def evaluate_alerts(session: Session, settings: Any) -> None:
     except Exception as exc:
         session.rollback()
         logger.error("alerting: sms opt-out guard failed: %s", exc)
+
+    # Calling-hours and holiday violations (spec/56): one alert per problem, however many calls.
+    try:
+        from app.services.calling_violation_alert import run_calling_violation_check
+        run_calling_violation_check(session, settings, now)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.error("alerting: calling-rules check failed: %s", exc)
 
     for defn in _ALERT_DEFINITIONS:
         try:
@@ -772,9 +785,9 @@ def _evaluate_outbound_stall(
         any_active = False
         wake_times = []
         for campaign in ("New Lead", "Cold Lead"):
-            if is_campaign_active(campaign, now, settings, session=session):
+            if is_campaign_active(campaign, now, settings, session=session, holidays=True):
                 any_active = True
-                opened = current_window_start(campaign, now, settings, session=session)
+                opened = current_window_start(campaign, now, settings, session=session, holidays=True)
                 if opened is not None:
                     wake_times.append(opened)
         if wake_times:

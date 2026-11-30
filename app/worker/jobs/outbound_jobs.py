@@ -283,7 +283,7 @@ def daily_cap_deferral(
     if made < cap:
         return None
     next_open = next_active_window_start(
-        campaign_name, next_local_day_start_utc(now, contact_tz), settings, contact_tz, session
+        campaign_name, next_local_day_start_utc(now, contact_tz), settings, contact_tz, session, holidays=True
     )
     run_at = _compute_window_run_at(session, next_open, campaign_name=campaign_name)
     logger.info(
@@ -631,8 +631,10 @@ def launch_outbound_call_job(job_id: str) -> None:
 
             now = datetime.now(tz=timezone.utc)
             contact_tz = get_contact_timezone(session, contact_id, settings)
-            if not is_campaign_active(campaign_name, now, settings, contact_tz, session):
-                next_open = next_active_window_start(campaign_name, now, settings, contact_tz, session)
+            if not is_campaign_active(campaign_name, now, settings, contact_tz, session, holidays=True):
+                next_open = next_active_window_start(
+                    campaign_name, now, settings, contact_tz, session, holidays=True
+                )
                 run_at = _compute_window_run_at(session, next_open, campaign_name=campaign_name)
                 logger.info(
                     "launch_outbound_call_job: outside active window — deferring | "

@@ -337,6 +337,15 @@ class Settings(BaseSettings):
     # Days: comma-separated ISO weekday numbers (0=Monday … 6=Sunday).
     # Hours: 24-hour integers; window is [start_hour, end_hour) exclusive of end.
     # All times apply in default_timezone (default: America/Chicago).
+    # spec/56: no outbound calls on federal holidays, Christmas Eve, New Year's Eve (texts/email unaffected).
+    holiday_call_pause_enabled: bool = True
+    # Extra no-call dates, "YYYY-MM-DD,YYYY-MM-DD" (one-off closures; edit on the dashboard Settings page).
+    holiday_call_pause_extra_dates: str = ""
+    # Written by the daily federal calendar sync; do not edit by hand.
+    holiday_call_pause_synced_dates: str = ""
+    holiday_calendar_sync_enabled: bool = True
+    calling_violation_alert_enabled: bool = True
+    holiday_calendar_url: str = "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics"
     new_lead_active_days: str = "0,1,2,3,4,5,6"  # all days
     new_lead_active_start_hour: int = 8
     new_lead_active_end_hour: int = 22

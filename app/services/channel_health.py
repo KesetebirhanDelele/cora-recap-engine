@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import channel_health as ch
+from app.core.campaign_schedule import call_closed_checker
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,8 @@ def channel_stats(session: Session, settings: Any, channel: str, now: datetime) 
         # Cold Lead calls run on cold_lead_active_days only (Mon-Fri): count silence on those days, not the weekend.
         try:
             days = {int(x) for x in _cfg(session, settings, "cold_lead_active_days", "0,1,2,3,4").split(",") if x.strip()}
-            silent = ch.active_day_hours(stats.last_delivered_at, now, days, getattr(settings, "default_timezone", "America/Chicago"))
+            silent = ch.active_day_hours(stats.last_delivered_at, now, days, getattr(settings, "default_timezone", "America/Chicago"),
+                                         closed=call_closed_checker(settings, session))
         except Exception as exc:
             logger.warning("channel_health: call active days unreadable: %s", exc)
     return ch.evaluate(stats, now, th, tracker_age_hours(session, now), silent_hours=silent)

@@ -1726,6 +1726,17 @@ def save_settings_config(
             detail="values must be a non-empty dict",
         )
 
+    # spec/56: a mistyped date would silently leave calling ON for that day, so refuse the whole save.
+    if "holiday_call_pause_extra_dates" in body.values:
+        from app.core.holidays import parse_date_list
+
+        _, invalid = parse_date_list(body.values["holiday_call_pause_extra_dates"])
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Extra no-call dates must be YYYY-MM-DD, separated by commas. Not readable: {', '.join(invalid)}",
+            )
+
     now = datetime.now(tz=timezone.utc)
     operator = body.operator_id.strip()
 

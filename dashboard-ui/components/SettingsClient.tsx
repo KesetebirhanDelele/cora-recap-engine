@@ -30,6 +30,13 @@ function rosterDaysFromNums(nums: number[] | undefined): string[] {
   return (nums ?? []).filter((n) => n >= 0 && n < 7).map((n) => DAY_LABELS[n]);
 }
 
+// A real calendar date written as YYYY-MM-DD (rejects 2026-02-30).
+function isIsoDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
 function getInt(cfg: Record<string, string>, key: string, fallback: number): number {
   const v = cfg[key];
   if (v === undefined) return fallback;
@@ -141,6 +148,8 @@ export default function SettingsClient() {
   const [clStart, setClStart] = useState(9);
   const [clEnd, setClEnd] = useState(17);
 
+  const [extraNoCallDates, setExtraNoCallDates] = useState("");
+
   const [coldTNone, setColdTNone] = useState(120);
   const [coldT0, setColdT0] = useState(1440);
   const [coldT1, setColdT1] = useState(2880);
@@ -177,6 +186,7 @@ export default function SettingsClient() {
     setClDays(daysFromStr(getString(c, "cold_lead_active_days", "0,1,2,3,4")));
     setClStart(getInt(c, "cold_lead_active_start_hour", 9));
     setClEnd(getInt(c, "cold_lead_active_end_hour", 17));
+    setExtraNoCallDates(getString(c, "holiday_call_pause_extra_dates", ""));
     setColdTNone(getInt(c, "cold_vm_tier_none_delay_minutes", 120));
     setColdT0(getInt(c, "cold_vm_tier_0_delay_minutes", 1440));
     setColdT1(getInt(c, "cold_vm_tier_1_delay_minutes", 2880));
@@ -232,6 +242,10 @@ export default function SettingsClient() {
   if (nlStart >= nlEnd) errors.push("New Lead: start hour must be less than end hour.");
   if (clDays.length === 0) errors.push("Cold Lead: select at least one active day.");
   if (clStart >= clEnd) errors.push("Cold Lead: start hour must be less than end hour.");
+  const badNoCallDates = extraNoCallDates.split(",").map((d) => d.trim()).filter((d) => d !== "" && !isIsoDate(d));
+  if (badNoCallDates.length > 0) {
+    errors.push(`Extra no-call dates: use YYYY-MM-DD. Not readable: ${badNoCallDates.join(", ")}`);
+  }
   if (!brandName.trim()) errors.push("Brand name cannot be empty.");
   if (!senderName.trim()) errors.push("Sender name cannot be empty.");
   supportStaffRoster.forEach((s, i) => {
@@ -268,6 +282,7 @@ export default function SettingsClient() {
           cold_lead_active_days: daysToStr(clDays),
           cold_lead_active_start_hour: String(clStart),
           cold_lead_active_end_hour: String(clEnd),
+          holiday_call_pause_extra_dates: extraNoCallDates.trim(),
           cold_vm_tier_none_delay_minutes: String(coldTNone),
           cold_vm_tier_0_delay_minutes: String(coldT0),
           cold_vm_tier_1_delay_minutes: String(coldT1),
@@ -424,6 +439,25 @@ export default function SettingsClient() {
             Start hour must be less than end hour.
           </p>
         )}
+      </div>
+
+      {/* ── Holiday Call Pause ── */}
+      <div style={SECTION_CARD}>
+        <div>
+          <p style={SECTION_TITLE}>Holiday Call Pause</p>
+          <p style={SECTION_CAPTION}>
+            No outbound calls on federal holidays, December 24 or December 31. Texts and email are not paused.
+            Add one-off closures below. Extra dates can only add closed days.
+          </p>
+        </div>
+        <div>
+          <label style={LABEL}>Extra no-call dates (YYYY-MM-DD, separated by commas)</label>
+          <input type="text" value={extraNoCallDates} placeholder="e.g. 2026-12-26, 2027-11-26"
+            onChange={(e) => setExtraNoCallDates(e.target.value)} style={INPUT} />
+        </div>
+        <p style={{ ...SECTION_CAPTION, margin: 0 }}>
+          Official federal calendar last read: {fmtTs(cfg["holiday_calendar_last_success_at"])}
+        </p>
       </div>
 
       {/* ── Cold Lead — VM Retry Delays ── */}

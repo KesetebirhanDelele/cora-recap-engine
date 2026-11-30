@@ -8,6 +8,9 @@ The active window is evaluated in the **caller's local timezone**, read from
 raw_payload_json['timezone'] on the most recent call_event for that contact.
 Falls back to settings.default_timezone when no timezone is recorded.
 
+Callers that place CALLS pass holidays=True, which also closes the window on call holidays (app/core/holidays.py,
+spec/56). Texts and email leave it False.
+
 Days use ISO weekday numbering: 0=Monday, 6=Sunday.
 
 Window values are read from the app_config table first (runtime-editable via
@@ -30,10 +33,12 @@ Configured via dashboard Settings page or .env:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import Settings
+from app.core.holidays import is_call_holiday, parse_date_list
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +177,40 @@ def _parse_days(days_str: str) -> set[int]:
     return result
 
 
+ADDED_DATE_KEYS = ("holiday_call_pause_extra_dates", "holiday_call_pause_synced_dates")
+
+
+def call_closed_checker(settings: Settings, session=None) -> Callable[[date], bool] | None:
+    """spec/56. A "is this date closed to calls?" test, or None when the holiday pause is switched off.
+    Reads the switch and the added dates once. Never goes to the network."""
+    if session is None:
+        if not getattr(settings, "holiday_call_pause_enabled", True):
+            return None
+        values = [getattr(settings, key, "") for key in ADDED_DATE_KEYS]
+    else:
+        from app.core.app_config import get_bool, get_str
+
+        if not get_bool("holiday_call_pause_enabled", session, settings, True):
+            return None
+        values = [get_str(key, session, settings, "") for key in ADDED_DATE_KEYS]
+    added: set[date] = set()
+    for key, value in zip(ADDED_DATE_KEYS, values, strict=True):
+        dates, invalid = parse_date_list(value if isinstance(value, str) else "")
+        added.update(dates)
+        if invalid:
+            logger.warning("call_closed_checker: %s has unreadable entries, ignored: %s", key, invalid)
+    frozen = frozenset(added)
+    return lambda day: is_call_holiday(day, frozen)
+
+
 def is_campaign_active(
     campaign_name: str,
     now: datetime,
     settings: Settings,
     contact_tz: str | None = None,
     session=None,
+    *,
+    holidays: bool = False,
 ) -> bool:
     """
     Return True if the campaign is within its active window at `now`.
@@ -196,6 +229,9 @@ def is_campaign_active(
     local_now = now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
     active_days, start_hour, end_hour = _get_window(campaign_name, settings, session)
     weekday = local_now.weekday()  # 0=Monday, 6=Sunday
+    closed = call_closed_checker(settings, session) if holidays else None
+    if closed and closed(local_now.date()):
+        return False
     return weekday in active_days and start_hour <= local_now.hour < end_hour
 
 
@@ -205,6 +241,8 @@ def next_active_window_start(
     settings: Settings,
     contact_tz: str | None = None,
     session=None,
+    *,
+    holidays: bool = False,
 ) -> datetime:
     """
     Return the earliest datetime >= now when the campaign window opens.
@@ -226,24 +264,29 @@ def next_active_window_start(
     # Buffered start: land WINDOW_BUFFER_HOURS into the window, capped at end_hour - 1.
     buffered_start = min(start_hour + WINDOW_BUFFER_HOURS, end_hour - 1)
 
+    closed = call_closed_checker(settings, session) if holidays else None
+
+    def _open_day(moment: datetime) -> bool:
+        return moment.weekday() in active_days and not (closed and closed(moment.date()))
+
     # Already active — return unchanged (don't shift mid-window calls)
-    if local_now.weekday() in active_days and start_hour <= local_now.hour < end_hour:
+    if _open_day(local_now) and start_hour <= local_now.hour < end_hour:
         return local_now
 
     # Same day, before the window opens
-    if local_now.weekday() in active_days and local_now.hour < start_hour:
+    if _open_day(local_now) and local_now.hour < start_hour:
         return local_now.replace(hour=buffered_start, minute=0, second=0, microsecond=0)
 
     # Past end of window (or inactive day) — advance to next active day at buffered_start
     candidate = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    for _ in range(8):
+    for _ in range(366):  # extra dates can close a long stretch; a year is far more than any real closure
         candidate = candidate + timedelta(days=1)
-        if candidate.weekday() in active_days:
+        if _open_day(candidate):
             return candidate.replace(hour=buffered_start, minute=0, second=0, microsecond=0)
 
     # Fallback: should not reach here when active_days is non-empty
     logger.error(
-        "next_active_window_start: no active day found in next 8 days | campaign=%s",
+        "next_active_window_start: no active day found in the next year | campaign=%s",
         campaign_name,
     )
     return local_now + timedelta(days=1)
@@ -255,6 +298,8 @@ def current_window_start(
     settings: Settings,
     contact_tz: str | None = None,
     session=None,
+    *,
+    holidays: bool = False,
 ) -> datetime | None:
     """
     Return when *today's* active window opened (start_hour, local time), if
@@ -272,6 +317,9 @@ def current_window_start(
     active_days, start_hour, end_hour = _get_window(campaign_name, settings, session)
 
     if local_now.weekday() not in active_days or not (start_hour <= local_now.hour < end_hour):
+        return None
+    closed = call_closed_checker(settings, session) if holidays else None
+    if closed and closed(local_now.date()):
         return None
 
     return local_now.replace(hour=start_hour, minute=0, second=0, microsecond=0)

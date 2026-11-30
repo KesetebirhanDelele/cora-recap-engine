@@ -10,8 +10,9 @@ Outcomes: delivered | failed | pending. A hand-off still pending after `confirm_
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 CHANNELS = ("email", "sms", "call")
 LABEL = {"email": "Email", "sms": "SMS", "call": "Calls"}
@@ -109,7 +110,9 @@ class ChannelStats:
         return (self.delivered / resolved) if resolved else None
 
 
-def active_day_hours(since: datetime, now: datetime, days: set[int], tz_name: str) -> float:
+def active_day_hours(
+    since: datetime, now: datetime, days: set[int], tz_name: str, closed: Callable[[date], bool] | None = None,
+) -> float:
     """Hours between `since` and `now` that fall on a campaign-active weekday (0=Mon .. 6=Sun, in tz_name).
     Calls only run on active days (cold leads Mon-Fri), so a weekend of silence is expected, not an outage."""
     from zoneinfo import ZoneInfo
@@ -118,7 +121,7 @@ def active_day_hours(since: datetime, now: datetime, days: set[int], tz_name: st
     cur, end, total = since.astimezone(tz), now.astimezone(tz), 0.0
     while cur < end:
         nxt = min(end, (cur + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0))
-        if cur.weekday() in days:
+        if cur.weekday() in days and not (closed and closed(cur.date())):
             total += (nxt - cur).total_seconds() / 3600
         cur = nxt
     return total
