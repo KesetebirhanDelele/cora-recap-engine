@@ -289,4 +289,8 @@ field or value rejects the WHOLE batch. As of that day ANY call row pauses Ali's
 
 **Not built, on purpose:** no-answer, voicemail and Cora rows (would pause Ali's email; he asked about no-answers and
 Kes's feedback is that only reached Rose/Taiwo calls should pause it); the other outcomes (GHL ent-out tags are on the
-contact, not tied to one call). Open with Ali: the time field for a call that did not connect.
+contact, not tied to one call).
+
+**Clarified by Kes (2026-11-29):** `last_connected_call_at` is the time of the latest call that reached a person, which is
+what we send, so it needs no question to Ali. Call-queue drop-off rules are already clear and are on Ali's side: do not
+raise them with him. (A time field would only matter if unsuccessful calls were ever added; they are not planned.)
