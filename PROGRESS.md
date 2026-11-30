@@ -3348,3 +3348,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Ali's tag backfill: 905 contacts carry ai-explorer in the main sub-account against Ali's 977; 350 carry only "ai explorer"; ent_lead_journey_summary empty. Reply to Ali drafted in Gmail (unsent). Kes: tell Rose/Taiwo about the field only after the first value appears.
 - Later 2026-11-29: Kes asked for a rule in CLAUDE.md: update PROGRESS.md BEFORE any commit, push or deploy (same commit; after a deploy add live-check results and commit/push that note). Added under Session Continuity. It is a written instruction, not an automated check. Docs-only change; no deploy needed, no tests run.
 - Correction to the release entry above: the calling-hours reply to Ali WAS sent (Sun 6:53 PM CT, seen in the Gmail thread). Open: the 10-8 window and the dialer's Explorer refusal are still not seen on a real call.
+
+## 2026-11-29 (night) - Contact-activity call fields: step 1 (spec/49 addendum)
+- Ali (about 7:27 PM CT): reached / call_outcome / caller accepted; strict (one bad name or value rejects the whole batch); ANY call row currently pauses Ali's email 7 days, and he asked whether that is wrong for no-answers. Kes agrees only reached Rose/Taiwo calls should pause it.
+- Built: same rows as before also carry reached=true, call_outcome="reached", caller (rose|taiwo). Switch explorer_contact_activity_call_fields_enabled, default OFF. Operator tool: --call-fields, --limit N (does not record the success time). No-answer, voicemail and Cora rows not sent.
+- Tests before commit: contact-activity file 43 passed; full suite 2665 passed, 7 failures seen in earlier runs. Read-only preview with the new code on live data: 19 rows old and new, same people and times; callers 17 rose, 2 taiwo.
+- Kes approved release and a test send. Next: deploy with switch off, one-row test send, then Ali confirms stored values before the switch goes on.

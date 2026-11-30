@@ -290,6 +290,9 @@ class Settings(BaseSettings):
     # queue in front of them picks up the phone sometimes; if only Rose's calls reached Ali, people Taiwo spoke to would
     # stay unsuppressed and be emailed as if nobody called. Empty = all staff.
     explorer_contact_activity_rep_user_ids: str = "0swBv9tBNeXeYXPYFBSx,93bhNRgb5pzSoHmaSimH"
+    # `caller` value per GHL user id (Rose, Taiwo), sent only while app_config
+    # explorer_contact_activity_call_fields_enabled is on (default off).
+    explorer_contact_activity_callers: str = "0swBv9tBNeXeYXPYFBSx:rose,93bhNRgb5pzSoHmaSimH:taiwo"
 
     # Prompt registry defaults
     prompt_family_call_analysis: str = "lead_stage_classifier"

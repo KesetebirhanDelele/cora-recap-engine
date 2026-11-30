@@ -369,3 +369,97 @@ def test_job_does_not_push_when_switched_off(monkeypatch):
 def test_a_failing_judge_never_stops_the_job(monkeypatch):
     order, created = _run_job(monkeypatch, enabled=True, push_raises=False, judge_raises=True)
     assert order == ["judge", "push", "tag"] and created == []
+
+
+# ── optional call fields (Ali, 2026-11-29): reached / call_outcome / caller ───────
+
+CALLERS = "R1:rose,R2:taiwo"
+
+
+def _sent(session, *, st=None, **kw):
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json=OK)
+
+    res = eca.push_contact_activity(
+        session, st or settings(explorer_contact_activity_callers=CALLERS), now=NOW, client=client_with(handler), **kw)
+    return res, bodies
+
+
+def _switch_on(session):
+    set_config_value(session, eca.CALL_FIELDS_KEY, "true", updated_by="test")
+    session.commit()
+
+
+def test_switch_off_sends_exactly_the_two_original_fields(session):
+    call(session, "A", NOW - timedelta(days=1))
+    _, bodies = _sent(session)
+    assert bodies[0]["rows"] == [{"ghl_contact_id": "A", "last_connected_call_at": "2026-11-17T12:00:00Z"}]
+
+
+def test_switch_on_adds_the_three_fields_with_exact_spellings(session):
+    call(session, "A", NOW - timedelta(days=1), rep="R1")
+    call(session, "B", NOW - timedelta(days=1), rep="R2")
+    _switch_on(session)
+    _, bodies = _sent(session)
+    assert bodies[0]["source"] == "ghl-rose-calls"
+    assert bodies[0]["rows"] == [
+        {"ghl_contact_id": cid, "last_connected_call_at": "2026-11-17T12:00:00Z", "reached": True,
+         "call_outcome": "reached", "caller": who}
+        for cid, who in (("A", "rose"), ("B", "taiwo"))
+    ]
+
+
+def test_caller_is_whoever_made_the_latest_reached_call(session):
+    call(session, "A", NOW - timedelta(days=1), rep="R2")                 # latest reached: Taiwo
+    call(session, "A", NOW - timedelta(days=3), rep="R1")                 # inserted later, older
+    call(session, "A", NOW - timedelta(hours=1), rep="R1", human=False)   # newer voicemail must not count
+    rows = eca.build_rows(session, NOW - timedelta(days=14), NOW, callers={"R1": "rose", "R2": "taiwo"})
+    assert [(r["caller"], r["last_connected_call_at"]) for r in rows] == [("taiwo", "2026-11-17T12:00:00Z")]
+
+
+def test_adding_fields_never_adds_people_or_unsuccessful_calls(session):
+    call(session, "REAL", NOW - timedelta(days=1))
+    call(session, "VM", NOW - timedelta(days=1), human=False)
+    call(session, "NOANS", NOW - timedelta(days=1), connected=False)
+    call(session, "UNJUDGED", NOW - timedelta(days=1), human=None)
+    plain = eca.build_rows(session, NOW - timedelta(days=14), NOW)
+    rich = eca.build_rows(session, NOW - timedelta(days=14), NOW, callers={})
+    assert [r["ghl_contact_id"] for r in rich] == [r["ghl_contact_id"] for r in plain] == ["REAL"]
+
+
+def test_unknown_staff_member_gets_no_caller_rather_than_a_guess(session):
+    call(session, "A", NOW - timedelta(days=1), rep="SOMEONE")
+    rows = eca.build_rows(session, NOW - timedelta(days=14), NOW, callers={"R1": "rose"})
+    assert "caller" not in rows[0] and rows[0]["reached"] is True
+
+
+def test_a_caller_value_ali_would_reject_is_never_sent():
+    st = SimpleNamespace(explorer_contact_activity_callers="R1:Rose, R2:taiwo ,R3:cora_ai,junk,:rose")
+    assert eca.caller_names(st) == {"R2": "taiwo"}
+
+
+def test_default_callers_cover_the_two_counted_staff_ids():
+    from app.config.settings import Settings
+
+    st = Settings()
+    assert eca.caller_names(st) == {"0swBv9tBNeXeYXPYFBSx": "rose", "93bhNRgb5pzSoHmaSimH": "taiwo"}
+    assert set(eca.caller_names(st)) == set(eca.rep_ids(st))
+
+
+def test_one_row_test_send_leaves_the_success_mark_and_switch_alone(session):
+    call(session, "A", NOW - timedelta(days=1))
+    call(session, "B", NOW - timedelta(days=1))
+    res, bodies = _sent(session, limit=1, call_fields=True)
+    assert res.sent and res.rows == 1 and len(bodies[0]["rows"]) == 1
+    assert bodies[0]["rows"][0]["call_outcome"] == "reached"
+    assert session.get(AppConfig, eca.LAST_OK_KEY) is None
+    assert session.get(AppConfig, eca.CALL_FIELDS_KEY) is None
+
+
+def test_test_send_with_nothing_to_send_does_not_advance_the_mark(session):
+    res, bodies = _sent(session, limit=1, call_fields=True)
+    assert res.skipped_reason == "no_rows" and not bodies
+    assert session.get(AppConfig, eca.LAST_OK_KEY) is None

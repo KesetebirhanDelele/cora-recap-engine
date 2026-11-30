@@ -15,6 +15,11 @@ Contract (Ali, 2026-11-17/18):
   * a timestamp more than 5 minutes in the future is refused (counted in rejected_future);
   * the same file twice is safe (he only ever moves a timestamp forward), so resending is harmless.
 
+Optional call fields (Ali, 2026-11-29), off until app_config explorer_contact_activity_call_fields_enabled is on:
+  reached (bool), call_outcome, caller (rose | taiwo | cora_ai). His endpoint is strict: one unknown field name or value
+  is a 400 for the WHOLE batch. We send reached=true, call_outcome="reached" and the staff caller on the same rows as
+  before. No-answers, voicemails and Cora's calls are NOT sent: any row pauses his email to that person for 7 days.
+
 Rules here: connected calls only (a no-answer stays in his pool); the FIRST push is the trailing
 14 days; after that every run re-sends the trailing 8 days (his suppression window is 7), so a missed day self-heals
 and a contact who joins his list a few days after the call still gets the time. Off by default (app_config
@@ -35,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "ghl-rose-calls"
 ENABLED_KEY = "explorer_contact_activity_enabled"
+CALL_FIELDS_KEY = "explorer_contact_activity_call_fields_enabled"
+# The staff caller values Ali accepts. "cora_ai" is deliberately absent: this send holds staff calls only.
+STAFF_CALLERS = frozenset({"rose", "taiwo"})
 LAST_OK_KEY = "explorer_contact_activity_last_success_at"
 FIRST_PUSH_DAYS = 14
 # Every daily run re-sends the trailing 8 days of live conversations (Kes, 2026-11-19). Ali's suppression looks back
@@ -100,11 +108,27 @@ def rep_ids(settings: Any) -> tuple[str, ...]:
     return tuple(x.strip() for x in raw.split(",") if x.strip())
 
 
+def caller_names(settings: Any) -> dict[str, str]:
+    """{GHL user id: caller value} from "id:name,id:name". A name Ali would reject is dropped, never sent."""
+    names: dict[str, str] = {}
+    for part in (getattr(settings, "explorer_contact_activity_callers", "") or "").split(","):
+        uid, _, name = part.partition(":")
+        uid, name = uid.strip(), name.strip()
+        if uid and name in STAFF_CALLERS:
+            names[uid] = name
+        elif part.strip():
+            logger.warning("explorer_contact_activity: ignored a caller entry that is not <user id>:rose|taiwo")
+    return names
+
+
 def build_rows(
     session: Session, start: datetime, end: datetime, rep_user_ids: tuple[str, ...] = (),
-) -> list[dict[str, str]]:
+    callers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """One row per GHL contact: the latest CONNECTED call inside [start, end] by the given staff (empty = all).
-    Sorted for a stable file."""
+    Sorted for a stable file. `callers` None = the two original fields only. Otherwise each row also says it was
+    reached, and names who made that latest call; a caller we cannot name is left out of the row (the field is optional).
+    """
     from app.core.human_answer_judge import reached_conditions
     from app.models.staff_call_quality import StaffCallQuality as S
 
@@ -123,10 +147,25 @@ def build_rows(
         .group_by(S.ghl_contact_id)
         .order_by(S.ghl_contact_id)
     )
-    return [{"ghl_contact_id": cid, "last_connected_call_at": iso_z(t)} for cid, t in session.execute(q).all()]
+    rows: list[dict[str, Any]] = [
+        {"ghl_contact_id": cid, "last_connected_call_at": iso_z(t)} for cid, t in session.execute(q).all()
+    ]
+    if callers is None:
+        return rows
+    latest_rep: dict[str, str | None] = {}
+    ordered = select(S.ghl_contact_id, S.rep_user_id).where(*conds).order_by(S.call_time, S.ghl_message_id)
+    for cid, rep in session.execute(ordered).all():
+        latest_rep[cid] = rep  # ascending order: the last write is the latest call
+    for row in rows:
+        row["reached"] = True  # every row passed reached_conditions()
+        row["call_outcome"] = "reached"
+        name = callers.get(latest_rep.get(row["ghl_contact_id"]) or "")
+        if name:
+            row["caller"] = name
+    return rows
 
 
-def build_body(rows: list[dict[str, str]]) -> dict[str, Any]:
+def build_body(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"source": SOURCE, "rows": rows}
 
 
@@ -141,7 +180,7 @@ class ContactActivityClient:
         self._url, self._token, self._client = url, token, client
         self._sleep = sleep or time.sleep
 
-    def post(self, rows: list[dict[str, str]]) -> dict[str, Any]:
+    def post(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
         import httpx
 
         own = self._client is None
@@ -198,11 +237,12 @@ def _parse(resp: Any) -> dict[str, Any]:
 
 def push_contact_activity(
     session: Session, settings: Any, *, now: datetime | None = None, client: Any = None,
-    dry_run: bool = False, window_days: int | None = None,
+    dry_run: bool = False, window_days: int | None = None, limit: int | None = None, call_fields: bool | None = None,
 ) -> PushResult:
     """Build and send the file. dry_run builds only (nothing sent, nothing recorded). Not gated here: the caller
-    checks enabled()."""
-    from app.core.app_config import get_str, set_config_value
+    checks enabled(). limit = send only the first N rows as a test: the success time is NOT recorded, so the next
+    normal run still sends everything. call_fields None = follow the CALL_FIELDS_KEY switch."""
+    from app.core.app_config import get_bool, get_str, set_config_value
 
     now = _utc(now or datetime.now(tz=timezone.utc))
     end = now - CLOCK_MARGIN
@@ -212,10 +252,17 @@ def push_contact_activity(
     except ValueError:
         last_ok = None
     start = window_start(last_ok, now, window_days)
-    rows = build_rows(session, start, end, rep_ids(settings))
+    if call_fields is None:
+        call_fields = get_bool(CALL_FIELDS_KEY, session, settings, False)
+    rows = build_rows(session, start, end, rep_ids(settings), caller_names(settings) if call_fields else None)
+    if limit is not None:
+        rows = rows[:max(limit, 0)]
     res = PushResult(window_start=start, window_end=end, rows=len(rows))
     if dry_run:
         res.skipped_reason = "dry_run"
+        return res
+    if not rows and limit is not None:
+        res.skipped_reason = "no_rows"
         return res
     if not rows:
         # Nothing to send is a success: advance the mark so the window does not grow forever.
@@ -238,7 +285,8 @@ def push_contact_activity(
     if res.rejected_future:
         logger.warning("explorer_contact_activity: %d rows refused as future-dated (clock skew?)", res.rejected_future)
     # Mark success only after every batch was accepted; a failure above leaves the old mark, so the next run re-sends.
-    set_config_value(session, LAST_OK_KEY, iso_z(now), updated_by="explorer_contact_activity")
+    if limit is None:
+        set_config_value(session, LAST_OK_KEY, iso_z(now), updated_by="explorer_contact_activity")
     logger.info(
         "explorer_contact_activity: pushed rows=%d batches=%d matched=%d unmatched=%d written=%d unchanged=%d",
         res.rows, res.batches, res.matched, res.unmatched, res.written, res.unchanged,

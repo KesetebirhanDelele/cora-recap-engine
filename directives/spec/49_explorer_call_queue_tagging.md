@@ -273,3 +273,20 @@ Tests: window logic, 6-day-old call re-sent next day and dropped at 9 days, unma
 ## Addendum 2026-11-21: the feed is read in pages
 
 Ali: `limit` (max 200, above is a 400) is a PAGE SIZE, not a daily limit. The response carries `count`, `total` and `offset`; the list was 205 on 2026-11-19. `LiveFeed.fetch` now keeps reading pages (adding `offset`) until offset + count reaches `total`, de-duplicates people if the list moves between pages, and returns `complete=False` if it could not read everything (10-page safety cap, empty page early, rows short of total). `explorer_queue_runs.feed_capped` is now "the read was incomplete": when true the run still tags people it saw but never treats a missing person as having left the list. Tests: `test_explorer_queue_live_feed.py` (paging section).
+
+## Addendum 2026-11-29: optional call fields (reached, call_outcome, caller)
+Ali's endpoint now accepts, per row, all optional: `reached` (true/false); `call_outcome` (reached, voicemail, no_answer,
+callback_requested, not_interested, wrong_number, enrolled); `caller` (rose, taiwo, cora_ai). It is strict: one unknown
+field or value rejects the WHOLE batch. As of that day ANY call row pauses Ali's email to the person for 7 days.
+
+**Built (step 1):** the SAME rows as before (Rose/Taiwo calls judged to have reached a live person) also carry
+`reached: true`, `call_outcome: "reached"`, and `caller` of the latest such call. An unnamed staff id gets no `caller`.
+- Switch `explorer_contact_activity_call_fields_enabled` (app_config, default off). Off = the original two fields only.
+- Names: setting `explorer_contact_activity_callers` ("<GHL user id>:rose,<id>:taiwo"); other values are dropped.
+- Test send: `python -m execution.explorer_contact_activity_push --send --call-fields --limit 1` sends one row and does not
+  record the success time. It is an outward send: Kes's approval first. Turn the switch on only after it is accepted.
+- If a push is rejected, the nightly job also skips queue tagging that night (existing rule). Switch off to recover.
+
+**Not built, on purpose:** no-answer, voicemail and Cora rows (would pause Ali's email; he asked about no-answers and
+Kes's feedback is that only reached Rose/Taiwo calls should pause it); the other outcomes (GHL ent-out tags are on the
+contact, not tied to one call). Open with Ali: the time field for a call that did not connect.
