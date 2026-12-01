@@ -3380,7 +3380,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Fix: each new inbound email is read as a message and the quote cut; swearing ignored in stop wording; stop / not interested / wrong person emails are not put up for a call-back unless a call is asked for (specs 36 and 50).
 - Effect once live: email replies can now set GHL DND automatically (the existing spec/36 rule).
 - Past emails (read-only, 111 stored, current rules): 10 matched as possible opt-out or not interested; 8 blocked on all channels; 2 could still be emailed. Rules that miss a wording entirely would not show it. Old emails are not re-processed.
-- Jay: Kes approved; email-only DND applied 2026-12-01 12:51 PM CT through apply_dnd and read back from GHL as ['email'].
+- Jay: Kes approved; email-only DND applied 2026-12-01 11:51 AM CT through apply_dnd and read back from GHL as ['email'].
 - Open: the 3 Nov "Unsubscribe" lead (GHL contact j8Iw60TLlvGmiYEdsvZU) has SMS DND only; not changed, needs Kes's approval.
 - Tests before commit: related files 191 passed, 12 skipped; full suite 2738 passed, 117 skipped, 7 failures that also happen without the code change. The DB-backed sync tests were skipped.
 - Kes said "deploy".
+- DEPLOYED 2026-12-01 about 11:53 AM CT (874f6be). Checked 11:54 CT: services up; no ERROR / Traceback lines and no delivery_sync / optout log lines since the deploy; a sync pass after the deploy finished with last_error none (20 conversations, 1 reply, 0 errors). In the running worker the new step, on Jay's real email (treated as new, nothing written), read the lead's words and classified a high-confidence email opt-out. Jay's DND still ['email']. The Jay apply time above was first written as 12:51 PM; 11:51 AM CT is correct.
+- NOT verified: a NEW inbound email going through the live sync to an automatic DND; the asks_to_stop answer from the real model.
