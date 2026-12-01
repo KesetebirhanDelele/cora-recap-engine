@@ -463,3 +463,79 @@ def test_test_send_with_nothing_to_send_does_not_advance_the_mark(session):
     res, bodies = _sent(session, limit=1, call_fields=True)
     assert res.skipped_reason == "no_rows" and not bodies
     assert session.get(AppConfig, eca.LAST_OK_KEY) is None
+
+
+# ── Explorer-tagged contacts only (Kes, 2026-12-01) ──────────────────────────────
+
+TAGS = {"A": ["AI-Explorer"], "B": ["ai explorer", "x"], "C": ["newsletter"], "D": []}
+
+
+def _only():
+    return settings(explorer_contact_activity_callers=CALLERS, explorer_contact_activity_explorers_only=True,
+                    explorer_call_exclusion_tags="ai explorer,ai-explorer")
+
+
+def test_only_explorer_tagged_contacts_are_sent_with_either_spelling(session):
+    for cid in TAGS:
+        call(session, cid, NOW - timedelta(days=1))
+    res, bodies = _sent(session, st=_only(), tag_lookup=TAGS.get, call_fields=True)
+    assert [r["ghl_contact_id"] for r in bodies[0]["rows"]] == ["A", "B"]
+    assert res.rows == 2 and res.not_explorer == 2 and res.payload == bodies[0]["rows"]
+
+
+def test_dry_run_shows_the_same_filtered_rows(session):
+    for cid in TAGS:
+        call(session, cid, NOW - timedelta(days=1))
+    res = eca.push_contact_activity(session, _only(), now=NOW, dry_run=True, tag_lookup=TAGS.get)
+    assert [r["ghl_contact_id"] for r in res.payload] == ["A", "B"]
+
+
+def test_the_test_send_limit_applies_after_the_tag_filter(session):
+    for cid in ("C", "A", "B"):
+        call(session, cid, NOW - timedelta(days=1))
+    _, bodies = _sent(session, st=_only(), tag_lookup=TAGS.get, limit=1)
+    assert [r["ghl_contact_id"] for r in bodies[0]["rows"]] == ["A"]
+
+
+def test_a_failed_tag_lookup_sends_nothing_and_keeps_the_mark(session):
+    call(session, "A", NOW - timedelta(days=1))
+
+    def broken(cid):
+        raise eca.ContactActivityError("could not read contact tags from GHL (HTTP 503)")
+
+    with pytest.raises(eca.ContactActivityError):
+        eca.push_contact_activity(session, _only(), now=NOW, tag_lookup=broken, client=client_with(lambda r: 1 / 0))
+    assert session.get(AppConfig, eca.LAST_OK_KEY) is None
+
+
+def test_no_configured_tags_never_means_send_everyone(session):
+    call(session, "A", NOW - timedelta(days=1))
+    st = settings(explorer_contact_activity_explorers_only=True, explorer_call_exclusion_tags="")
+    with pytest.raises(eca.ContactActivityError):
+        eca.push_contact_activity(session, st, now=NOW, tag_lookup=TAGS.get, client=client_with(lambda r: 1 / 0))
+
+
+@pytest.mark.parametrize("status,fails", [(404, False), (400, False), (None, True), (503, True), (401, True)])
+def test_ghl_lookup_errors(status, fails):
+    from app.adapters.ghl import GHLError
+
+    def get_contact(cid):
+        raise GHLError("x", status_code=status)
+
+    lookup = eca.ghl_tag_lookup(settings(), SimpleNamespace(get_contact=get_contact))
+    if fails:
+        with pytest.raises(eca.ContactActivityError):
+            lookup("A")
+    else:
+        assert lookup("A") == []
+
+
+def test_ghl_lookup_reads_the_contact_tags():
+    ghl = SimpleNamespace(get_contact=lambda cid: {"contact": {"tags": ["ai-explorer"]}})
+    assert eca.ghl_tag_lookup(settings(), ghl)("A") == ["ai-explorer"]
+
+
+def test_explorers_only_is_on_by_default():
+    from app.config.settings import Settings
+
+    assert Settings().explorer_contact_activity_explorers_only is True

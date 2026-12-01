@@ -37,13 +37,13 @@ Transcript:
 """
 
 
-def judge_human_answer(transcript: str | None, client: Any, model: str) -> bool | None:
+def judge_human_answer(transcript: str | None, client: Any, model: str, prompt: str = PROMPT) -> bool | None:
     """True = live person, False = voicemail/unclear/empty, None = judge failed (retry later)."""
     if not (transcript or "").strip():
         return False
     try:
         out = client.chat_completion(
-            messages=[{"role": "user", "content": PROMPT + transcript[:TRANSCRIPT_CAP]}],
+            messages=[{"role": "user", "content": prompt + transcript[:TRANSCRIPT_CAP]}],
             model=model, response_format={"type": "json_object"},
         )
         label = out.get("label") if isinstance(out, dict) else None

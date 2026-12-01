@@ -37,22 +37,22 @@ def main(argv: list[str]) -> int:
         if call_fields is None:
             call_fields = get_bool(eca.CALL_FIELDS_KEY, session, s, False)
         if not send:
-            res = eca.push_contact_activity(session, s, dry_run=True, window_days=days, call_fields=call_fields)
-            rows = eca.build_rows(session, res.window_start, res.window_end, eca.rep_ids(s),
-                                  eca.caller_names(s) if call_fields else None)[:limit]
+            res = eca.push_contact_activity(session, s, dry_run=True, window_days=days, limit=limit,
+                                            call_fields=call_fields)
+            rows = res.payload
             columns = ["ghl_contact_id", "last_connected_call_at"]
             if call_fields:
                 columns += ["reached", "call_outcome", "caller"]
             w = csv.DictWriter(sys.stdout, columns, lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
-            print(f"# DRY RUN window={eca.iso_z(res.window_start)}..{eca.iso_z(res.window_end)} rows={res.rows}",
-                  file=sys.stderr)
+            print(f"# DRY RUN window={eca.iso_z(res.window_start)}..{eca.iso_z(res.window_end)} rows={res.rows} "
+                  f"left_out_not_explorer={res.not_explorer}", file=sys.stderr)
             return 0
         res = eca.push_contact_activity(session, s, window_days=days, limit=limit, call_fields=call_fields)
         session.commit()
         print(
-            f"# SENT rows={res.rows} batches={res.batches} matched={res.matched} unmatched={res.unmatched} "
+            f"# SENT rows={res.rows} left_out_not_explorer={res.not_explorer} batches={res.batches} matched={res.matched} unmatched={res.unmatched} "
             f"written={res.written} unchanged={res.unchanged} rejected_future={res.rejected_future} "
             f"reason={res.skipped_reason}", file=sys.stderr)
         if res.unmatched_ids:  # GHL contact ids only (no names/phones); Ali asked for these

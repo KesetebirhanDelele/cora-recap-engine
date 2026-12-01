@@ -294,3 +294,44 @@ contact, not tied to one call).
 **Clarified by Kes (2026-11-29):** `last_connected_call_at` is the time of the latest call that reached a person, which is
 what we send, so it needs no question to Ali. Call-queue drop-off rules are already clear and are on Ali's side: do not
 raise them with him. (A time field would only matter if unsuccessful calls were ever added; they are not planned.)
+
+## Addendum (2026-12-01): one-time `cora_ai` catch-up
+
+Requested by Kes after Ali asked for `caller` (rose | taiwo | cora_ai). One-time; the daily push is unchanged and still
+sends staff calls only.
+
+**Rows (one per GHL contact, latest qualifying call only)**
+- The contact carries an Explorer tag (`ai-explorer` or `ai explorer`) when the preview runs.
+- Cora reached a live person on a New Lead or Cold Lead outbound call before 2026-11-29 00:00 Central.
+- Rose or Taiwo never reached the contact. Their older calls with no verdict are judged first (in memory); if that
+  check fails, the contact is left out.
+- Voicemails and no-answers never make a row.
+- **Last attempt rule (Kes, 2026-12-01):** the row's call must also be the last outbound attempt by anyone (Cora or any
+  staff member). These contacts have not enrolled; after a later unanswered attempt they still need a new conversation,
+  so they are left out. Rechecked at send time. The daily staff push does not apply this rule.
+- Sent as `reached=true`, `call_outcome="reached"`, `caller="cora_ai"`.
+
+**"Cora reached a person"** needs both: (1) after removing call-screener / recording sentences and bare hellos and
+byes, the person's side has at least 3 words and is not a machine greeting; (2) the LLM judge returns "human".
+A judge failure never counts, and an older call never stands in for a newer one that could not be judged. A phone
+shared by several GHL contacts is skipped.
+
+**Safety**
+- `python -m execution.explorer_cora_backfill` is a preview (CSV to stdout). It sends and stores nothing.
+- `--send` posts only rows from the reviewed CSV (the judge is not run again), drops contacts staff reached or anyone
+  tried since, refuses any
+  changed value, and does not move the daily push's success time. It needs Kes's approval.
+- Until Ali's new pause rule is live, any row can pause Ali's email to that person for 7 days.
+
+**Known limits**: the rule can miss short real replies, and can still accept a business phone line or an automated
+assistant. The preview must be reviewed before sending.
+
+**Evals**: `tests/unit/test_explorer_cora_backfill.py`.
+
+## Addendum (2026-12-01): daily push sends Explorer-tagged contacts only
+
+Requested by Kes. A row is sent only if the contact carries `ai-explorer` or `ai explorer` when the push runs
+(`explorer_contact_activity_explorers_only`, default on). This also applies to dry runs and manual sends. A contact GHL
+no longer has is left out. Any other tag-lookup failure fails the whole push (dashboard exception, success mark not
+moved, queue tagging skipped that cycle, as for any push failure). Someone tagged later is picked up by the 8-day
+re-send. The last-attempt rule of the Cora catch-up does not apply to this push.

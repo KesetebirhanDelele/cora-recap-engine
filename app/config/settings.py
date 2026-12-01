@@ -292,6 +292,8 @@ class Settings(BaseSettings):
     explorer_contact_activity_rep_user_ids: str = "0swBv9tBNeXeYXPYFBSx,93bhNRgb5pzSoHmaSimH"
     # `caller` value per GHL user id (Rose, Taiwo), sent only while app_config
     # explorer_contact_activity_call_fields_enabled is on (default off).
+    # Send only contacts that carry an Explorer tag (explorer_call_exclusion_tags) at send time (Kes, 2026-12-01).
+    explorer_contact_activity_explorers_only: bool = True
     explorer_contact_activity_callers: str = "0swBv9tBNeXeYXPYFBSx:rose,93bhNRgb5pzSoHmaSimH:taiwo"
 
     # Prompt registry defaults

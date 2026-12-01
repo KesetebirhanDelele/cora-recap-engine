@@ -20,6 +20,9 @@ Optional call fields (Ali, 2026-11-29), off until app_config explorer_contact_ac
   is a 400 for the WHOLE batch. We send reached=true, call_outcome="reached" and the staff caller on the same rows as
   before. No-answers, voicemails and Cora's calls are NOT sent: any row pauses his email to that person for 7 days.
 
+Explorer contacts only (Kes, 2026-12-01; setting explorer_contact_activity_explorers_only, on): a row is sent only when
+the contact carries an Explorer tag at send time. Someone tagged a few days later is picked up by the 8-day re-send.
+
 Rules here: connected calls only (a no-answer stays in his pool); the FIRST push is the trailing
 14 days; after that every run re-sends the trailing 8 days (his suppression window is 7), so a missed day self-heals
 and a contact who joins his list a few days after the call still gets the time. Off by default (app_config
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -79,6 +83,8 @@ class PushResult:
     skipped_reason: str | None = None
     unmatched_sample: list[str] = field(default_factory=list)
     unmatched_ids: list[str] = field(default_factory=list)  # full ids, for the operator tool only; never logged
+    payload: list[dict[str, Any]] = field(default_factory=list)  # exactly what is (or would be) sent; never logged
+    not_explorer: int = 0  # rows left out because the contact has no Explorer tag
 
 
 def _utc(dt: datetime) -> datetime:
@@ -165,6 +171,35 @@ def build_rows(
     return rows
 
 
+def ghl_tag_lookup(settings: Any, ghl: Any = None) -> Callable[[str], list[str]]:
+    """contact id -> the contact's tags now. A contact GHL no longer has gets no tags. Any other failure raises: we
+    never send a contact whose tags we could not read."""
+    from app.adapters.ghl import GHLClient, GHLError
+
+    client = ghl or GHLClient(settings=settings)
+
+    def lookup(contact_id: str) -> list[str]:
+        try:
+            record = client.get_contact(contact_id)
+        except GHLError as exc:
+            if exc.status_code in (400, 404):
+                return []
+            raise ContactActivityError(f"could not read contact tags from GHL (HTTP {exc.status_code})") from exc
+        return list((record.get("contact", record) or {}).get("tags") or [])
+
+    return lookup
+
+
+def only_explorers(rows: list[dict[str, Any]], settings: Any, lookup: Callable[[str], list[str]]) -> list[dict[str, Any]]:
+    """Rows whose contact carries an Explorer tag now (the same tags that keep Cora from calling them)."""
+    from app.core.explorer_guard import exclusion_tags, matching_tags
+
+    wanted = exclusion_tags(settings)
+    if not wanted:
+        raise ContactActivityError("explorers-only is on but no Explorer tags are configured")
+    return [r for r in rows if matching_tags(lookup(r["ghl_contact_id"]), wanted)]
+
+
 def build_body(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"source": SOURCE, "rows": rows}
 
@@ -238,6 +273,7 @@ def _parse(resp: Any) -> dict[str, Any]:
 def push_contact_activity(
     session: Session, settings: Any, *, now: datetime | None = None, client: Any = None,
     dry_run: bool = False, window_days: int | None = None, limit: int | None = None, call_fields: bool | None = None,
+    tag_lookup: Callable[[str], list[str]] | None = None,
 ) -> PushResult:
     """Build and send the file. dry_run builds only (nothing sent, nothing recorded). Not gated here: the caller
     checks enabled(). limit = send only the first N rows as a test: the success time is NOT recorded, so the next
@@ -255,9 +291,13 @@ def push_contact_activity(
     if call_fields is None:
         call_fields = get_bool(CALL_FIELDS_KEY, session, settings, False)
     rows = build_rows(session, start, end, rep_ids(settings), caller_names(settings) if call_fields else None)
+    found = len(rows)
+    if rows and getattr(settings, "explorer_contact_activity_explorers_only", False):
+        rows = only_explorers(rows, settings, tag_lookup or ghl_tag_lookup(settings))
+    not_explorer = found - len(rows)
     if limit is not None:
         rows = rows[:max(limit, 0)]
-    res = PushResult(window_start=start, window_end=end, rows=len(rows))
+    res = PushResult(window_start=start, window_end=end, rows=len(rows), payload=rows, not_explorer=not_explorer)
     if dry_run:
         res.skipped_reason = "dry_run"
         return res
@@ -288,8 +328,9 @@ def push_contact_activity(
     if limit is None:
         set_config_value(session, LAST_OK_KEY, iso_z(now), updated_by="explorer_contact_activity")
     logger.info(
-        "explorer_contact_activity: pushed rows=%d batches=%d matched=%d unmatched=%d written=%d unchanged=%d",
-        res.rows, res.batches, res.matched, res.unmatched, res.written, res.unchanged,
+        "explorer_contact_activity: pushed rows=%d not_explorer=%d batches=%d matched=%d unmatched=%d written=%d "
+        "unchanged=%d",
+        res.rows, res.not_explorer, res.batches, res.matched, res.unmatched, res.written, res.unchanged,
     )
     return res
 
