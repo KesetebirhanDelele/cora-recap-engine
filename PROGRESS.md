@@ -3373,3 +3373,14 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Tests before commit: full suite 2721 passed, 7 failures seen in earlier runs, 117 skipped. Not tested: the catch-up command's send step against Ali's endpoint.
 - Kes said "deploy": merge, deploy, then switch explorer_contact_activity_call_fields_enabled ON. No backfill until the Dec 2 push (6:56 AM CT) is confirmed and Ali confirms the three fields are stored.
 - DEPLOYED 2026-12-01 (8918a9a), checked by 09:54 CT: all services up, no error log lines since the deploy, dashboard settings page answers 200. Live preview before switching: 14 rows, 8 left out, 0 untagged on a second tag check. Switch explorer_contact_activity_call_fields_enabled turned ON (set_config_value). After: 14 rows, all with the three fields, all rose, 0 untagged. Success mark unchanged (12:55:02Z); next job pending 12-02 06:56 CT. Nothing sent by this work. NOT verified: a real send with the filter; Ali storing the fields; the catch-up command on the server. Next: check the Dec 2 push, then Ali's confirmation, then Kes's approval for the backfill (30-day staff resend and the 6 rule-B Cora rows).
+
+## 2026-12-01 - Email opt-outs were read from our own quoted text
+- Report (Kes): a lead was put up for a call-back although they had written "Stop fucking emailing me" (30 Nov). No DND had been set.
+- Causes: delivery_sync passed on the conversation LIST body (our quoted email), so the opt-out check did not see the reply (no email_reply opt-out in the 60 days checked, 127 sms_reply); swearing between "stop" and "emailing" made the wording unclear; the call-back check skipped only certain openings.
+- Fix: each new inbound email is read as a message and the quote cut; swearing ignored in stop wording; stop / not interested / wrong person emails are not put up for a call-back unless a call is asked for (specs 36 and 50).
+- Effect once live: email replies can now set GHL DND automatically (the existing spec/36 rule).
+- Past emails (read-only, 111 stored, current rules): 10 matched as possible opt-out or not interested; 8 blocked on all channels; 2 could still be emailed. Rules that miss a wording entirely would not show it. Old emails are not re-processed.
+- Jay: Kes approved; email-only DND applied 2026-12-01 12:51 PM CT through apply_dnd and read back from GHL as ['email'].
+- Open: the 3 Nov "Unsubscribe" lead (GHL contact j8Iw60TLlvGmiYEdsvZU) has SMS DND only; not changed, needs Kes's approval.
+- Tests before commit: related files 191 passed, 12 skipped; full suite 2738 passed, 117 skipped, 7 failures that also happen without the code change. The DB-backed sync tests were skipped.
+- Kes said "deploy".

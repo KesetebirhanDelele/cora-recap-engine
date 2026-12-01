@@ -40,7 +40,11 @@ _NEG_STOP = re.compile(r"(?i)\b(?:don'?t|do not|not|never)\s+stop\b|\bstop\s+by\
 _STOP = r"(?:stop|quit|cease|no\s+more)"
 _DONT = r"(?:(?:please\s+)?(?:do\s*not|don'?t|dont)(?:\s+ever)?|never|(?:asked|told)\s+you\s+not\s+to)"
 _LEAD = rf"(?:{_STOP}|{_DONT})"
-_FILL = r"(?:\s+(?:send(?:ing)?|giv(?:e|ing)|leav(?:e|ing))\s+me)?(?:\s+(?:all|any|more|further|these|those|the|your|my|me))*"
+# Swearing between the verb and its object must not hide a clear request ("stop fucking emailing me", 2026-11-30).
+_SWEAR = r"(?:fuck(?:ing|in'?)?|f\*+(?:ing|in)?|f-?ing|effing|freaking|frigging|damn(?:ed)?|goddamn(?:ed)?|bloody)"
+_FILL = (r"(?:\s+" + _SWEAR + r")*"
+         r"(?:\s+(?:send(?:ing)?|giv(?:e|ing)|leav(?:e|ing))\s+me)?"
+         r"(?:\s+(?:all|any|more|further|these|those|the|your|my|me|" + _SWEAR + r"))*")
 
 
 def _rx(obj: str) -> re.Pattern:

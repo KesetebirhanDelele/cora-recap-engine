@@ -152,6 +152,47 @@ def _record_reply(session: Session, channel: str, m: dict, contact_id: str, at: 
                                  body=m.get("body") or "", at=at)
 
 
+def _use_own_words(session: Session, ghl: Any, by_conv: dict, since: datetime) -> None:
+    """Replace the body of each NEW inbound email with what the lead actually wrote.
+
+    The conversation LIST returns our own quoted email as the body of an inbound email, so the opt-out check, the stored
+    reply and the "asked to be contacted" check were all reading our text instead of the lead's (2026-11-30: "Stop ...
+    emailing me" set no DND and was put up for a staff call-back). The message itself is read and the quoted original cut.
+    Emails already recorded are not read again. If one cannot be read, the list body is kept and a warning is logged."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core import email_reply as em
+
+    found: dict[str, list[dict]] = {}
+    for msgs in by_conv.values():
+        for m in msgs:
+            at = _parse_ts(m.get("dateAdded"))
+            if m.get("messageType") == "TYPE_EMAIL" and (m.get("direction") or "").lower() == "inbound" \
+                    and m.get("id") and at is not None and at >= since:
+                found.setdefault(m["id"], []).append(m)
+    if not found:
+        return
+    known = {r[0] for r in session.execute(
+        text("SELECT external_id FROM channel_events WHERE kind='reply' AND channel='email' AND external_id = ANY(:ids)"),
+        {"ids": list(found)}).fetchall()}
+
+    def words_of(message_id: str) -> tuple[str, str | None]:
+        try:
+            _limiter.wait()
+            return message_id, em.reply_text(str(ghl.get_message(message_id).get("body") or "")) or None
+        except Exception as exc:
+            logger.warning("delivery_sync: could not read inbound email %s, using the list text: %s", message_id, exc)
+            return message_id, None
+
+    todo = [mid for mid in found if mid not in known]
+    if todo:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for message_id, words in pool.map(words_of, todo):
+                if words:
+                    for m in found[message_id]:
+                        m["body"] = words
+
+
 def _prefetch(session: Session, ghl: Any, convs: list[dict], since: datetime) -> tuple[dict, dict, set]:
     """Fetch the message lists of a page of conversations - and the provider status of every email that is not yet
     final - in parallel (the GHL calls are the slow part; a day's call logging makes hundreds of conversations
@@ -170,6 +211,7 @@ def _prefetch(session: Session, ghl: Any, convs: list[dict], since: datetime) ->
     with ThreadPoolExecutor(max_workers=8) as pool:
         lists = list(pool.map(msgs_of, wanted))
     by_conv = {c["id"]: m for c, m in zip(wanted, lists)}
+    _use_own_words(session, ghl, by_conv, since)
 
     emails: dict[str, str] = {}
     for msgs in by_conv.values():

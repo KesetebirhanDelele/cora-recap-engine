@@ -48,3 +48,11 @@ SELECT source, kind, scope, status, decided_by, count(*) FROM optout_actions GRO
 SELECT created_at, source, scope, left(excerpt,80) FROM optout_actions WHERE status='review' ORDER BY created_at DESC LIMIT 20;
 ```
 Tests: `tests/unit/test_optout.py` (wording matrix + DB-backed apply / idempotency / LLM / review / undo / reconcile / Cora-side block).
+
+## 2026-12-01 fix: email replies were read from our own quoted text
+- Incident: a lead replied "Stop fucking emailing me" (2026-11-30). No DND was set and the email was put up for a staff call-back.
+- Cause 1: `delivery_sync` passed on the conversation LIST body, which for an inbound email is our own quoted email (the 2026-11-17 finding, fixed then only in the call-back check). No `email_reply` opt-out had been recorded in the 60 days checked, against 127 `sms_reply`.
+- Cause 2: a swear word between "stop" and "emailing" made the wording unclear instead of a clear opt-out.
+- Now: each NEW inbound email is read as a single message and the quoted original is cut (`_use_own_words`) before the echo check, storage, opt-out and "asked to be contacted" checks. If it cannot be read, the list text is kept and a warning logged. Swearing is ignored between the verb and its object.
+- Not retroactive: emails already recorded are not re-read.
+- Tests: tests/unit/test_email_optout_own_words.py.

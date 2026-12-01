@@ -83,3 +83,8 @@ No calendar returns a meeting location (Zoom) through the API (`locationConfigur
 - Now: the unanswered-email check reads the message itself (`GHLClient.get_message`), keeps only the lead's own words (`app/core/email_reply.py` cuts the quoted original), and SKIPS the lead when their words open with a bare stop word or a STOP/UNSUBSCRIBE text or email arrived at or after it (stat `skipped_opt_out`; no ledger row, no email).
 - The staff email goes to the staff member only. Copying the alert address is opt-in: app_config `callback_followup_cc_alert_address` = true (default false). The "waiting for approval" notice (shadow week) still goes to the alert address.
 - Tests: tests/unit/test_email_reply.py, tests/unit/test_callback_followup.py (2026-11-17 block).
+
+## 2026-12-01 fix: a stop request is never put up for a call-back
+- An unanswered email is skipped (stat `skipped_opt_out`) when the writer did not ask for a call AND either the opt-out rules (spec/36) read it as stop / not interested / wrong person, or the email analysis returns the new field `asks_to_stop`.
+- When only the analysis saw it, one opt-out review row is added so a person decides about DND.
+- An email that also asks for a call, and a complaint with no request to stop, are still followed up. An email that OPENS with "stop emailing me" stays skipped (2026-11-17 rule), even if a call is asked for later in it.
