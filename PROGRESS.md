@@ -3457,3 +3457,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Wrote `docs/release-plan-spec57-shared-voice-agent.md`: approval A (merge, deploy with the New Lead dialer on Synthflow, checks, rollback that downgrades migration 0036 BEFORE removing the code) and approval B (one test call to Kes's own contact). Kes approved A only.
 - Full unit suite before this commit: 3058 passed, 117 skipped, 7 failed (the same 7 as without this work).
 - NOT verified: how GHL reports a transfer, a booking or a no-answer; whether the GHL workflow limits which contacts it accepts; whether the agent prompt forbids asking for email.
+
+## 2026-12-03 - Release A, part 1: spec 57 merged into the production branch; NOT yet deployed
+- Merged `feat/spec57-shared-voice-agent` into `feat/ghl-call-conversation-sync` (merge abe8d64) and pushed. Full unit suite on the merged result: 3058 passed, 117 skipped, 7 failed (the same 7 as without this work).
+- NOT deployed. This session could not log in to the server (one key was refused; further attempts were stopped by the session's permission rules). The server is unchanged: no backup taken, `GHL_SHARED_VOICE_AGENT_ID` not added, no rebuild, migration 0036 not run, no post-deploy checks.
+- Next: the server steps in `docs/release-plan-spec57-shared-voice-agent.md` section 3 (backup first), then section 4 checks. Until then the production branch is ahead of what is running.
+- Any other deploy from this branch before then would also ship spec 57 (dialer defaults to Synthflow) and run migration 0036.
