@@ -491,6 +491,13 @@ def _handle_failed_booking(session, contact_id, phone, entities, settings) -> No
 
     from app.models.lead_state import LeadState
 
+    if entities.get("no_ai_redial"):
+        # GHL shared voice agent (spec/57 C7): a person follows up through the staff task, the AI does not call again.
+        cancelled = _cancel_pending_redials(session, contact_id)
+        logger.info("failed_booking: no AI redial scheduled, %d pending redial(s) cancelled | contact_id=%s",
+                    cancelled, contact_id)
+        return
+
     prior_count = _count_retries_by_reason(session, contact_id, "booking_retry")
 
     if prior_count >= FAILED_BOOKING_RETRY_CAP:

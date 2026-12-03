@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.intent_detection import human_text, is_voicemail_greeting
+from app.core.shared_voice_actions import booked_executed_actions, parse_actions
 
 # A call with no spoken answer that lasted this long or less did not connect (no-answer).
 NO_ANSWER_MAX_SECONDS = 5
@@ -83,17 +84,23 @@ def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple
 
 
 def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, reference: str,
-                       campaign_name: str = "New Lead") -> dict[str, Any]:
+                       campaign_name: str = "New Lead", outcome: dict[str, Any] | None = None, phone: str = "",
+                       lead_name: str = "") -> dict[str, Any]:
     """A Synthflow-shaped completed-call payload for `process_call_event`, built from one GHL call log.
 
     contact_id is CORA's lead id (so the lead state, the launch record and the caps line up), not GHL's. The raw GHL
-    transfer/booking actions are kept under their own key for spec/57 C7 and are NOT put in `executed_actions`
-    (Cora reads that key in Synthflow's shape; GHL's is different)."""
+    transfer/booking actions are kept under their own key and are NOT put in `executed_actions` (Cora reads that key in
+    Synthflow's shape; GHL's is different). `outcome` (spec/57 C7) says what those actions led to; only a CONFIRMED
+    booking adds an `executed_actions` entry, so reports count it. A call that booked or transferred is a conversation,
+    whatever its transcript looks like."""
     transcript = str(log.get("transcript") or "")
     raw_duration = log.get("duration")
     duration = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
     status, reason = classify_call(transcript, duration)
-    return {
+    booking_ran, transfers = parse_actions(log.get("executedCallActions"))
+    if booking_ran or transfers:
+        status, reason = "completed", ""
+    payload: dict[str, Any] = {
         "call_id": str(log.get("id")),
         "contact_id": cora_contact_id,
         "direction": "outbound",
@@ -105,7 +112,7 @@ def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, 
         "duration_seconds": duration,
         "start_time": str(log.get("createdAt") or ""),
         "model_id": str(log.get("agentId") or ""),
-        "lead_name": "",
+        "lead_name": lead_name,
         "Agent": AGENT_LABEL,
         "campaign_name": campaign_name,
         "summary": str(log.get("summary") or ""),
@@ -114,3 +121,11 @@ def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, 
         "handoff_reference": reference,
         "ghl_executed_call_actions": log.get("executedCallActions"),
     }
+    if phone:
+        payload["phone_number_to"] = phone          # the reports count outbound people by this key
+    if outcome is not None:
+        payload["ghl_outcome"] = outcome
+        booked = booked_executed_actions(outcome)
+        if booked:
+            payload["executed_actions"] = booked
+    return payload

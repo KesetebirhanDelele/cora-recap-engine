@@ -3527,3 +3527,23 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Released the held reader for the second manual call (2 s, "Will try to connect you"): read as completed, intent `partial_engagement`, lead marked cold, no retry; follow-up jobs completed; no call or message queued; no open task on the contact; Cora added only its transcript note (1:01 PM). Do-not-call count unchanged (2454) and the contact is not marked. A text, a call and a "TEST ACCOUNT." note on that contact at 12:25-12:27 PM carry a staff user and are not Cora's.
 - Not verified: a shared agent call with a real conversation read back under the new rule on the live server (only the replay before deploy); the AI analysis step on shared agent transcripts. The 2 s screener-style call was classed `completed`, not voicemail/no-answer: add to the voicemail/phone-menu detection item.
 - This closes the "LIVE BUG" in the handoff above.
+
+## 2026-12-03 - Spec 57 C7 built on `feat/shared-agent-c7-outcomes` (not committed, not deployed)
+- Kes approved C7 including "a task after every transfer attempt".
+- Shared agent calls: a booking counts only when an appointment made during the call is found on the contact; every transfer attempt gives the person rung a "CHECK TRANSFER" task; a request for a person or a booking that goes nowhere gives a "CALL BACK NOW" task; none of these schedules an AI redial; stop request or wrong number still outranks everything. Synthflow calls unchanged. No database change.
+- Gap closed: before this, a text-detected request for a person on a shared agent call would have scheduled another AI call 2 hours later (read from code; real leads not exposed, dialer is Synthflow).
+- Read-only production check for the data shapes. The appointment booked on the 11:59 AM test call now shows `cancelled` in GHL (who cancelled it was not checked).
+- Tests: `tests/unit/test_shared_agent_outcomes.py` (69 pass), eight deliberate bugs caught. Full unit suite: 3149 passed, 117 skipped, 7 failed (the same 7 as before this work). No new lint findings.
+- Not verified: a live call end to end; a failed booking's shape in GHL. Not in C7: voicemail / call-screener detection, script wording, C8.
+
+## 2026-12-03 - C7 addition: email to the staff member rung, one reminder (not committed, not deployed)
+- Kes approved. "CHECK TRANSFER" task created -> email to that staff member; task still open after 1 working hour of their shift -> one reminder. Completing the task is the confirmation. Silent in shadow mode / writes off / paused.
+- Found (read-only production): 0 of 4,963 task records hold a GHL task id (pre-existing; fixed for the shared path only). The task description Cora builds is never sent to GHL (pre-existing `build_task_payload`); staff see the title and the email.
+- Tests: `tests/unit/test_shared_transfer_notice.py` (31 pass), seven deliberate bugs caught. Full unit suite: 7 failed, 3180 passed, 117 skipped, 2 warnings (the same 7 as before this work). No new lint findings.
+- Not verified: a real email or reminder; GHL's reply shape on task creation. Holidays not considered in the reminder timing.
+
+## 2026-12-03 - C7 and the staff email: Kes approved "commit and deploy"
+- Local tests rerun before commit: C7 and notice files 100 pass, preflight (window and one call per 24 h) 72 pass; full unit suite 3180 passed, 117 skipped, the same 7 pre-existing failures.
+- Kes confirmed the GHL call cap: one call per person per day. Live since C4 as a rolling 24 h per GHL contact. Open item (not built): also match by phone number, for a person with two contact records; recommended before real leads use the shared agent.
+- To be done in this step: commit, merge into `feat/ghl-call-conversation-sync`, push, deploy. No database change; New Lead dialer stays on Synthflow. Results in the next note.
+

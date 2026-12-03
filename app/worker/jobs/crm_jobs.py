@@ -239,7 +239,9 @@ def create_crm_task(job_id: str) -> None:
             from app.core import transfer_recovery as _tr
 
             _ea = (call_event.raw_payload_json or {}).get("executed_actions")
-            if not analysis.create_task and _tr.needs_callback(call_event.detected_intent, _ea):
+            if _is_shared_voice_call(call_event):
+                analysis = _shared_voice_task(session, settings, call_event, analysis, contact_phone)
+            elif not analysis.create_task and _tr.needs_callback(call_event.detected_intent, _ea):
                 import dataclasses
 
                 from app.core import ai_message_generator as _amg
@@ -369,6 +371,11 @@ def create_crm_task(job_id: str) -> None:
             session.add(task_event)
             session.flush()
 
+            # spec/57 C7: email the staff member a shared agent call was transferred to (only once the task is real)
+            if analysis.create_task and not task_result.get("shadow") and _is_shared_voice_call(call_event):
+                _queue_transfer_notice(session, settings, call_event, effective_contact_id, task_result, analysis,
+                                       contact_phone)
+
             # ── Persist GHL analysis to classification_results for timeline ──
             _persist_ghl_analysis(session, call_event_id, analysis)
 
@@ -409,6 +416,63 @@ def create_crm_task(job_id: str) -> None:
                 )
                 return
             raise
+
+
+def _is_shared_voice_call(call_event) -> bool:
+    from app.worker.jobs.ai_jobs import _is_shared_voice_call as is_shared
+
+    return is_shared(call_event)
+
+
+def _queue_transfer_notice(session, settings, call_event, contact_id: str, task_result: dict, analysis,
+                           contact_phone: str) -> None:
+    """Queue the staff email for a transfer task. Never fails the job: a retry would create the GHL task twice."""
+    from app.services import shared_transfer_notice as notice
+
+    # GHL wraps a created task in "task"; without an id the reminder finds it again by its title.
+    task_id = str((task_result.get("task") or {}).get("id") or task_result.get("id") or "")
+    try:
+        with session.begin_nested():
+            notice.schedule_first_notice(session, settings, call_event, ghl_contact_id=contact_id, task_id=task_id,
+                                         task_title=analysis.task_title, phone=contact_phone)
+    except Exception as exc:  # noqa: BLE001 - reported, never allowed to repeat the task
+        logger.error("create_crm_task: transfer notice not queued | call_event_id=%s: %s", call_event.id, exc)
+        create_exception(session, type="shared_transfer_notice_failed", severity="warning",
+                         context={"call_event_id": call_event.id, "error": type(exc).__name__},
+                         entity_type="call", entity_id=call_event.id)
+
+
+def _shared_voice_task(session, settings, call_event, analysis, contact_phone: str):
+    """Spec/57 C7: the staff task for a GHL shared voice agent call that tried a transfer, or where a request for a person
+    or a booking went nowhere. It replaces the AI-written task (whose text is kept below it) so there is one task per call.
+    Returns the analysis unchanged when no person needs to follow up."""
+    import dataclasses
+
+    from app.core import ai_message_generator as _amg
+    from app.core import callback_followup as _cf
+    from app.core import shared_voice_actions as _sva
+    from app.core.app_config import get_config_value
+
+    outcome = _sva.outcome_of(call_event.raw_payload_json)
+    reason = _sva.followup_reason(call_event.detected_intent, outcome)
+    if reason is None:
+        return analysis
+    try:
+        raw_directory = get_config_value("staff_directory", session, settings, None)
+    except Exception:  # noqa: BLE001 - the built-in staff list is the fallback
+        raw_directory = None
+    directory = _cf.parse_directory(raw_directory)
+    person = _sva.transfer_staff(outcome["transfers"][-1], directory) if outcome["transfers"] else None
+    assignee = (person or {}).get("ghl_id") or analysis.assign_to or _amg._load_admissions_ghl_id(session, settings)
+    task = _sva.build_task(reason, outcome, lead_name=call_event.lead_name or "", phone=contact_phone,
+                           started=getattr(call_event, "start_time_utc", None) or call_event.created_at,
+                           directory=directory)
+    description = task["description"]
+    if analysis.create_task and analysis.task_description:
+        description += f"\n\nFrom the AI reading of the call: {analysis.task_description}"
+    logger.warning("create_crm_task: shared voice follow-up task | call_event_id=%s reason=%s", call_event.id, reason)
+    return dataclasses.replace(analysis, create_task=True, task_title=task["title"], task_description=description,
+                               task_due_date=task["due_date"], assign_to=assignee)
 
 
 # ── Path 2: GHL update after VM-tier SMS/Email generation ────────────────────
