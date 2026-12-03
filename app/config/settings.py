@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     ghl_base_url: str = "https://services.leadconnectorhq.com"
     ghl_api_key: Optional[str] = None
     ghl_location_id: Optional[str] = None
+    # GHL Voice AI agent id of the shared outbound voice agent (spec/57). The after-call reader only accepts a call log
+    # made by this agent, so another agent's call to the same contact (e.g. the interview agent) is never mistaken for
+    # the shared agent's. Not a secret. When unset the reader accepts any agent (and logs a warning).
+    ghl_shared_voice_agent_id: Optional[str] = None
     ghl_timeout_seconds: int = 30
     ghl_retry_max: int = 3
     # When True, conversation_context fetches GHL SMS/email reply history before

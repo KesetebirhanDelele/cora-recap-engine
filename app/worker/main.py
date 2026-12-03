@@ -80,6 +80,7 @@ _JOB_QUEUE_ATTRS: dict[str, str] = {
     "explorer_queue_sync":        "rq_quality_queue",
     "signup_intake_sync":         "rq_default_queue",
     "holiday_calendar_sync":      "rq_default_queue",
+    "ingest_shared_voice_call":   "rq_default_queue",
 }
 
 # Per-job-type RQ work-horse timeout override, in seconds. Omitted job types
@@ -219,6 +220,7 @@ def get_job_registry() -> dict[str, object]:
     from app.worker.jobs.explorer_queue_jobs import explorer_queue_sync_job
     from app.worker.jobs.signup_intake_jobs import signup_intake_sync_job
     from app.worker.jobs.holiday_calendar_jobs import holiday_calendar_sync_job
+    from app.worker.jobs.shared_voice_jobs import ingest_shared_voice_call_job
     from app.worker.jobs.voicemail_jobs import process_voicemail_tier
     from app.worker.jobs.webhook_recovery_jobs import auto_webhook_recovery_job
 
@@ -260,6 +262,8 @@ def get_job_registry() -> dict[str, object]:
         "signup_intake_sync": signup_intake_sync_job,
         # Official federal holiday calendar - daily (spec/56)
         "holiday_calendar_sync": holiday_calendar_sync_job,
+        # Read the result of a call handed to the GHL shared voice agent (spec/57 C6)
+        "ingest_shared_voice_call": ingest_shared_voice_call_job,
     }
 
 

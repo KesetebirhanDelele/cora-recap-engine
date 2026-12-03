@@ -35,6 +35,7 @@ from app.models.lead_state import LeadState
 from app.models.scheduled_job import ScheduledJob
 from app.models.shadow_action import ShadowAction
 from app.models.shadow_sheet import ShadowSheetRow
+from app.models.shared_voice_handoff import SharedVoiceHandoff  # noqa: F401  (spec/57 C2)
 from app.models.staff_call_quality import StaffCallQuality
 from app.models.summary import SummaryResult
 from app.models.task_event import TaskEvent

@@ -148,6 +148,11 @@ export default function SettingsClient() {
   const [clStart, setClStart] = useState(9);
   const [clEnd, setClEnd] = useState(17);
 
+  // GHL shared voice agent window (spec/57 C4). Central time; defaults are the GHL workflow settings (10-20, all days).
+  const [saDays, setSaDays] = useState<string[]>(DAY_LABELS);
+  const [saStart, setSaStart] = useState(10);
+  const [saEnd, setSaEnd] = useState(20);
+
   const [extraNoCallDates, setExtraNoCallDates] = useState("");
 
   const [coldTNone, setColdTNone] = useState(120);
@@ -186,6 +191,9 @@ export default function SettingsClient() {
     setClDays(daysFromStr(getString(c, "cold_lead_active_days", "0,1,2,3,4")));
     setClStart(getInt(c, "cold_lead_active_start_hour", 9));
     setClEnd(getInt(c, "cold_lead_active_end_hour", 17));
+    setSaDays(daysFromStr(getString(c, "shared_agent_active_days", "0,1,2,3,4,5,6")));
+    setSaStart(getInt(c, "shared_agent_active_start_hour", 10));
+    setSaEnd(getInt(c, "shared_agent_active_end_hour", 20));
     setExtraNoCallDates(getString(c, "holiday_call_pause_extra_dates", ""));
     setColdTNone(getInt(c, "cold_vm_tier_none_delay_minutes", 120));
     setColdT0(getInt(c, "cold_vm_tier_0_delay_minutes", 1440));
@@ -242,6 +250,8 @@ export default function SettingsClient() {
   if (nlStart >= nlEnd) errors.push("New Lead: start hour must be less than end hour.");
   if (clDays.length === 0) errors.push("Cold Lead: select at least one active day.");
   if (clStart >= clEnd) errors.push("Cold Lead: start hour must be less than end hour.");
+  if (saDays.length === 0) errors.push("Shared voice agent: select at least one active day.");
+  if (saStart >= saEnd) errors.push("Shared voice agent: start hour must be less than end hour.");
   const badNoCallDates = extraNoCallDates.split(",").map((d) => d.trim()).filter((d) => d !== "" && !isIsoDate(d));
   if (badNoCallDates.length > 0) {
     errors.push(`Extra no-call dates: use YYYY-MM-DD. Not readable: ${badNoCallDates.join(", ")}`);
@@ -282,6 +292,9 @@ export default function SettingsClient() {
           cold_lead_active_days: daysToStr(clDays),
           cold_lead_active_start_hour: String(clStart),
           cold_lead_active_end_hour: String(clEnd),
+          shared_agent_active_days: daysToStr(saDays),
+          shared_agent_active_start_hour: String(saStart),
+          shared_agent_active_end_hour: String(saEnd),
           holiday_call_pause_extra_dates: extraNoCallDates.trim(),
           cold_vm_tier_none_delay_minutes: String(coldTNone),
           cold_vm_tier_0_delay_minutes: String(coldT0),
@@ -435,6 +448,39 @@ export default function SettingsClient() {
           </div>
         </div>
         {clStart >= clEnd && (
+          <p style={{ color: "#f59e0b", fontSize: "0.8rem", margin: 0 }}>
+            Start hour must be less than end hour.
+          </p>
+        )}
+      </div>
+
+      {/* ── GHL Shared Voice Agent — Calling Window (spec/57 C4) ── */}
+      <div style={SECTION_CARD}>
+        <div>
+          <p style={SECTION_TITLE}>GHL Shared Voice Agent — Calling Window</p>
+          <p style={SECTION_CAPTION}>
+            When Cora may ask GHL to place a call through the shared voice agent. Times are Central time, matching the GHL
+            workflow (10:00 to 20:00, all seven days; the voice agent itself runs 24/7, so this window decides). A call outside
+            this window is held, never dropped, until it opens. The lead&apos;s own local calling hours and the holiday pause still apply.
+          </p>
+        </div>
+        <div>
+          <label style={LABEL}>Active days</label>
+          <DayPicker value={saDays} onChange={setSaDays} />
+        </div>
+        <div style={{ display: "flex", gap: "1rem" }}>
+          <div>
+            <label style={LABEL}>Start hour (24-h, 0–23, Central)</label>
+            <input type="number" min={0} max={23} value={saStart}
+              onChange={(e) => setSaStart(Number(e.target.value))} style={NUM_INPUT} />
+          </div>
+          <div>
+            <label style={LABEL}>End hour (24-h, 1–24, Central)</label>
+            <input type="number" min={1} max={24} value={saEnd}
+              onChange={(e) => setSaEnd(Number(e.target.value))} style={NUM_INPUT} />
+          </div>
+        </div>
+        {saStart >= saEnd && (
           <p style={{ color: "#f59e0b", fontSize: "0.8rem", margin: 0 }}>
             Start hour must be less than end hour.
           </p>

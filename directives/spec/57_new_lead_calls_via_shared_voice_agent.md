@@ -1,0 +1,146 @@
+# Spec 57 - New Lead outbound calls placed by the GHL shared voice agent
+
+Status: DRAFT, nothing built (written 2026-12-02). Decision: Kes, 2026-12-01 to 2026-12-02 (design below). Related: spec/39 (failed transfer, off-shift rule), spec/33 (daily cap), spec/51 (Explorer), spec/52 (GHL workflows), spec/53 (shared agent test plan), spec/54 (attempt cap), spec/56 (calling hours, holiday pause). The other repository is `C:\Users\keset\sharedvoiceagent` (reference caller, imports nothing from Cora; read on 2026-12-01).
+
+## 1. Problem statement
+**Goal.** Move Cora's New Lead outbound calls from Synthflow to a GHL Voice AI agent (the "shared voice agent"), and keep the ability to go back to Synthflow, or stop calling, from Cora alone.
+
+**How a call works on the new path.** Cora decides to call, runs every check, then writes four fields on the lead's GHL contact (`call_purpose`, `call_organization`, `call_script`, `call_facts`; `call_facts` last, with a unique reference). A GHL workflow reacts to the change in `call_facts` and starts the Voice AI call. Cora never dials. After the call, Cora reads the result from GHL (conversation, notes, Voice AI call log) and processes it like any other call. (Mechanism read from the reference caller's SPEC.md, WORKFLOW.md and code; the workflow itself lives only in GHL.)
+
+**Who controls what (Kes's decisions).**
+- On/off is at Cora only: Cora either sends a call request or does not. The GHL workflow stays published.
+- Cora runs all checks, safeguards and lead protection BEFORE a call.
+- Cora reads GHL conversation and notes AFTER the call to learn what was said and what happened.
+- Transfers and appointment bookings are required on the new path. The GHL agent already has five transfer actions (admissions, payments/IPBC, three support lines) and one booking action (screenshot from Kes, 2026-12-01; not tested).
+- Callback rule: book a callback when the requested person is not on shift, or when a transfer does not work or fails.
+
+**Systems and files (Cora).** `app/core/campaigns.py` (`enter_campaign`), `app/worker/jobs/outbound_jobs.py` (`launch_outbound_call_job`, the only place that calls Synthflow), `app/core/mode_flags.py` and `app_config` (switches), `app/core/staff_availability.py` and `outbound_jobs._availability_note` (who is on shift), `app/core/transfer_recovery.py` and `app/services/transfer_alert.py` (failed transfers), `app/services/call_gate.py`, `app/core/attempt_cap.py`, `app/core/call_policy.py`, `app/core/campaign_schedule.py`, the student, Explorer and escalation guards, `app/adapters/ghl.py` (GHL client), `app/api/routes/dashboard_v2.py` (System Controls).
+
+**Inputs and outputs.** In: a due `launch_outbound_call` job for campaign "New Lead" (payload: contact id, phone, campaign name, source). Out on the new path: four GHL field writes and one handoff record. Later in: one finished-call record per call, taken from GHL.
+
+**Out of scope.** Cold Lead and Inbound (stay on Synthflow); the GHL agent prompt (lives in GHL; copy kept in the other repo); Ali's TypeScript backend port; buying numbers; Explorer calls (never AI-dialed, spec/51).
+
+**Known edge cases (from the reference caller's test log).** GHL allows one call per contact per day across ALL agents in the location; a second request is held and dialed about 22 to 25 hours later. The workflow window was reported as 10 AM to 8 PM Central (Kes, 2026-11-29), narrower than Cora's 8 AM to 8 PM contact-local window. Saturday was not enabled for the agent (Kes, 2026-11-28). Voicemail hang-up worked in 2 of 2 tests; wrong-person goodbye worked but the agent then asked "are you still there?" (2026-11-29); stop-request not tested.
+
+## 2. The switch (Cora level only)
+One setting, `new_lead_dialer`, in `app_config`, editable on System Controls with the same audit-log entry the pause switches write:
+
+| Value | Meaning |
+|---|---|
+| `synthflow` | Default. Today's behaviour, unchanged. |
+| `shared_voice_agent` | New Lead calls go through the shared voice agent. |
+| `off` | No New Lead call is placed by either system. |
+
+- Read at dial time, once per job, in `launch_outbound_call_job`. Two places (changed from the first draft, 2026-12-02): the `off` hold sits next to the existing pause switches, BEFORE the checks that read GHL, so a held job costs no GHL lookups every 60 seconds; the choice of the shared agent (C3) happens AFTER every existing check, just before the place where `SynthflowClient` is called. Exactly one dialer is chosen per job; the choice is stored on the job's record.
+- The campaign is read the way the dial code reads it (payload first, then the lead's stored campaign), because voicemail retries and requeued jobs can lack `campaign_name` in the payload; otherwise `off` would miss them.
+- Until C3, `shared_voice_agent` is not selectable: the dashboard refuses it (422 "not available yet") and a stored value of it reads as `synthflow`, so no click can leave New Lead calls silently on the wrong dialer.
+- Applies to campaign "New Lead" only. Cold Lead and Inbound ignore it.
+- Fails SAFE: an unreadable or unknown value means `synthflow`.
+- Canary list `new_lead_shared_agent_allowlist` (contact ids or phone numbers, comma-separated, edited on System Controls). When `new_lead_dialer` is `shared_voice_agent`, only leads on the list go to the shared agent; every other New Lead stays on Synthflow. CHANGED from the first draft (2026-12-02): an EMPTY list means NOBODY, not everyone, until the real-call verification (C8) is done and Kes says go; then one constant (`ALLOWLIST_EMPTY_MEANS_EVERYONE` in `app/core/new_lead_dialer.py`) is switched on. Reason: C3 to C7 are not finished, so choosing the shared agent must not be able to send every New Lead to it.
+- Existing switches keep working and outrank this one: `system_paused`, `outbound_campaigns_paused`, `shadow_mode_enabled`.
+- `off` holds the job (released to pending, retry in 60 seconds, as the existing pause does) so no lead is dropped. DECIDED by Kes, 2026-12-02: a call never expires, it has to be placed. A held New Lead job waits as long as needed, with no maximum age. Known consequence: switching back from `off` after a long hold makes all held jobs due at once. Each one re-runs every check at dial time (calling window, daily cap, attempt cap, do-not-call and the rest, verified in the job code), but whether the existing 75-second call spacing is kept for released jobs was NOT checked; verify before relying on it, and consider a release-rate limit if many jobs can pile up.
+- Because the GHL workflow stays published, ANY write to the four fields starts a call. Only Cora's request path may write them. Must: no other code, script or person writes these fields on a real lead (see 6).
+
+## 3. Acceptance criteria
+| # | Behaviour | Proof (test to write) |
+|---|---|---|
+| 1 | Default and unknown values route to Synthflow; nothing changes for Cold Lead or Inbound | routing table test |
+| 2 | `shared_voice_agent`: a New Lead job that passes every check writes the four fields (facts last, unique reference), reads the value back, records the handoff, completes the job; Synthflow is not called | adapter test with a mock GHL |
+| 3 | `off`: no Synthflow call, no GHL field write; job is held | test |
+| 4 | Every existing check still runs first and still wins: do-not-call, spam-likely tag, call gate (DND, opt-out tags), escalation, attempt cap, student, Explorer, hours, holiday, daily cap, blocked numbers | one test per check, shared agent selected, assert no write |
+| 5 | A job is handed to GHL at most once even if the worker retries or two workers claim it (unique handoff record per job id; the write is skipped when a record exists) | concurrency/replay test |
+| 6 | Not allowlisted contact while the allowlist is non-empty: goes to Synthflow | test |
+| 7 | No request is sent for a contact that already has an outstanding shared-agent call, or a Voice AI call logged in GHL in the last 24 hours (any agent); the job is moved to the next legal window instead | test |
+| 8 | A request is sent only inside both windows: contact-local 8 AM to 8 PM (existing) AND the workflow window (settings `shared_agent_active_start_hour` and `shared_agent_active_end_hour`, default 10 and 20 Central, confirmed against the GHL workflow screenshot of 2026-12-02) and only on days the agent is enabled (`shared_agent_active_days`, ISO numbers 0 = Monday, default all seven days, as the GHL workflow has them ticked); all three are on the Settings page | test |
+| 9 | Off-shift rule: the availability note (spec/39) is placed in the script field; a person or team not listed available is never offered a transfer, a callback is booked instead | prompt-content test plus real call |
+| 10 | Failed or unavailable transfer: a callback is booked in the call; if booking also fails the agent takes name and number, and Cora creates the "CALL BACK NOW" task (existing recovery) | after-call tests, real calls |
+| 11 | After-call reader ingests each call once (key = GHL call id), tolerates results up to 36 hours late, and creates a finished-call record in the same form the existing processing and reports use, marked `dialer = shared_voice_agent` | replay and late-arrival tests |
+| 12 | Attempt cap and daily cap count shared-agent calls (they read the finished-call records) | test |
+| 13 | Stop request or wrong number heard on a call: Cora sets do-not-call and the GHL opt-out tag; no further request is ever sent for that person | test |
+| 14 | Alerts follow existing rules: one alert per problem; a failed transfer with a callback booked never alerts; a handoff that produces no call result within 36 hours raises one alert | test |
+| 15 | Switching the setting changes behaviour on the next job without a restart | test |
+
+## 4. Constraint architecture
+**Musts**
+- Cora is the only requester; one dialer per call; decision recorded.
+- All checks before the write, in Cora. The write is the call, so a write that passes no check is a real call.
+- Facts and script are built from fixed templates filled with Cora's own data. No free text from outside Cora goes into the four fields.
+- The facts contain only what the agent may say; the unique reference stays last and is never read aloud.
+- Contact is found by id or exact phone or email, and must already exist in GHL; nothing is created.
+- Secrets and phone numbers never printed or stored in new logs; handoff records hold contact id, job id and reference only.
+- Idempotent and safe under several workers (CLAUDE.md concurrency rules).
+
+**Must-nots**
+- No change to the GHL workflow as the on/off control (Kes's decision).
+- No call to a contact that fails any existing Cora check, on either dialer.
+- No redial after a failed transfer (spec/39 rule stays).
+- No import from the other repository. Cora gets its own adapter that follows the same contract (see 7, decision 2).
+
+**Preferences**
+- Reuse existing flags, audit log, alert and task code rather than parallel versions.
+- Keep the shared-agent adapter small and pure enough to test without the network.
+
+**Escalation (stop and tell Kes and Ali)**
+- A call goes out that a check should have blocked.
+- Two dialers call the same lead on the same day.
+- A held call dials hours late and names someone who is off shift.
+- Details are spoken to a wrong person or on a voicemail.
+- The reference is read aloud.
+- Any change to the approved checks, the attempt cap, or the opt-out tag list.
+
+## 5. Decomposition (each piece testable alone)
+| Chunk | Purpose | Depends on | Done when |
+|---|---|---|---|
+| C1 | `new_lead_dialer` setting, System Controls control, audit entry, safe fallback | none | criteria 1, 3, 15 |
+| C2 | Cora-side GHL adapter: find contact, write four fields facts last, read back, handoff record (needs a table: schema change, approval first) | C1 | criteria 2, 5 |
+| C3 | Routing at the dial step, after all checks; canary list | C1, C2 | criteria 1 to 4, 6 |
+| C4 | Pre-request rules: windows, enabled days, one-call-per-day read of GHL logs | C3 | criteria 7, 8 |
+| C5 | Templates for purpose, organization, script, facts, with the availability note and the callback rule | C3 | criteria 9, 10 (prompt content) |
+| C6 | After-call reader: GHL conversation, notes, call log into the finished-call record | C2 | criteria 11, 12, 13 |
+| C7 | Transfer and booking outcome reading, recovery task, alert wiring | C6 | criteria 10, 14 |
+| C8 | Real-call verification and staged rollout (below) | all | checklist below |
+
+**C1 status (2026-12-02):** built on branch `feat/shared-voice-agent-new-lead-calls`, NOT committed or deployed. `app/core/new_lead_dialer.py`, flag in `mode_flags.py`, validation and audit in `dashboard_v2.py` (the existing `POST /dashboard/mode`), the hold in `outbound_jobs.py`, a "New Lead Dialer" card on System Controls, `tests/unit/test_new_lead_dialer.py` (39). Covers criteria 1, 3 and 15 for the values `synthflow` and `off`; the shared-agent value arrives with C3.
+
+**C2 status (2026-12-02):** built, NOT committed or deployed, and connected to nothing (C3 wires it). Table design approved by Kes 2026-12-02. `shared_voice_handoffs` (migration 0036, model `SharedVoiceHandoff`): unique per job id and per reference, no phone, email or name stored; optional `ghl_call_id` and `result_at` are for C6. `GHLClient.find_contact_exact` (exact phone or email through GHL's duplicate check). `app/services/shared_voice_handoff.py`: `hand_off_call` writes the four fields (facts last, reference line appended, format `SVC-<UTC stamp>-<6 hex>` kept because the GHL agent's prompt recognises it) and reads the value back. Rules built in: (1) refuses unless `shadow_mode_enabled` is false AND `ghl_writes_enabled` (the write is the call); (2) a row is claimed and committed BEFORE the write; (3) replay of a handed-off job never writes again, even if a newer call overwrote the facts; (4) a pending row younger than 120 seconds belongs to a live worker and is left alone; an older pending or failed row is reconciled by reading GHL for its reference and re-written, with the same reference, only if it is not there; (5) Cora's phone-shaped contact ids (`+1...`) are looked up by exact phone, a GHL id is used directly, and a phone that disagrees with the contact is refused; (6) a read-back that does not match is reported (`verified_written` false, code `readback_mismatch`) and is an escalation trigger for the caller; (7) only a short error code is stored, never response text. Tests: `tests/unit/test_shared_voice_handoff.py` (43). Migration checked on the local Postgres: upgrade, downgrade, upgrade. Not yet checked: the exact-match lookup against the real GHL account through Cora's client; a live write (none has been made).
+
+**C3 status (2026-12-02):** built, NOT committed or deployed. `shared_voice_agent` is now selectable (the dashboard refuses it when `GHL_API_KEY` is not set); the canary list is editable on System Controls and validated (3 to 40 characters per entry, at most 200). At the dial step, after every existing check and the shadow-mode block, `choose_dialer` picks the dialer: Cold Lead and Inbound always Synthflow; New Lead to the shared agent only for a lead on the list. The job then calls `hand_off_call` (C2) and ends the job by outcome: handed off or already handed off = completed (a read-back mismatch also raises a critical exception); another worker holds it = released for 60 seconds; GHL writes not live = held 300 seconds, never Synthflow; refused (no contact, no phone, mismatch) = warning exception and failed job, no retry; GHL failure or crash = critical exception, failed job, re-raised so the queue retries (C2 reconciles). The call content is an INTERIM bare template (`app/core/shared_voice_content.py`, version `interim-c3`): it says only that this is a first call from the organization and that a team member will follow up, with no program, price or date. Real wording and the on-shift list are C5 and need Kes's approval before any canary call. Not yet done (later pieces): the daily cap and attempt cap do not count shared-agent calls until C6 creates call records; no calling-window or one-call-per-day pre-check (C4); transfers, bookings and the callback rule are not in the content (C5, C7). Tests: `tests/unit/test_new_lead_shared_agent_routing.py` (38) plus the updated C1 tests (48); three deliberate bugs were caught (list ignored, empty means everyone, no return after the handoff).
+
+**C6 status (2026-12-02):** built, NOT committed or deployed; approved by Kes the same day. Findings that shaped it (read-only, Kes's test contact, metadata only): the GHL conversation holds only a "completed" call record (subType VOICE_AI, a duration, no transcript, no summary); the Voice AI call log, fetched per contact with the normal key, holds the transcript ("human:" / "bot:" lines, the same shape Cora already reads), summary, duration, agent id and `executedCallActions` (a list; shapes for transfers and bookings not yet seen); it matches the conversation record to within a second. GHL notes were not checked. The shared agent's id is `6b039903795bad597568a7ca` (inferred: the five documented shared-agent test calls carry it, the interview agent's call carries another); the reader accepts only that agent's logs once `GHL_SHARED_VOICE_AGENT_ID` is set (documented in `.env.example`; NOT set anywhere yet, Kes to confirm and set). Design: no global scheduler. Handing a call off schedules ONE reader job (`ingest_shared_voice_call`, in the same transaction that records the handoff; a replay of the dial job restores a lost one). The reader looks 3 minutes later, then at growing intervals (3, 5, 10, 15, 30, then hourly), for up to 36 hours (GHL held second calls 22 to 25 hours), then raises one warning `shared_voice_no_result`. It takes the EARLIEST call log after the field write that no other handoff owns, attaches its id to the handoff row (unique) and schedules Cora's normal `process_call_event` in the same transaction, with a Synthflow-shaped payload: contact id is Cora's lead id, campaign New Lead, agent label contains "NewLead", `dialer` = `shared_voice_agent`, raw GHL actions kept under `ghl_executed_call_actions` (not in Synthflow's `executed_actions`; C7). Status is a RULE (GHL does not say): a short person-side voicemail greeting = `voicemail` (existing voicemail path); nothing said by a person and 5 seconds or less = `no-answer`; otherwise `completed` (existing analysis path). Those rules are UNVERIFIED beyond 2 voicemail and 3 normal test calls; C8 re-checks them. A GHL read error is "look again", never "no call". Tests: `tests/unit/test_shared_voice_result.py` (55); seven deliberate bugs were caught (one needed an extra test). Not verified: a real call end to end through the worker, the real transcript for a no-answer or a carrier recording, and the existing pipeline beyond storing the call record (analysis, voicemail tiers, caps) with these payloads.
+
+**C4 status (2026-12-02):** built, NOT committed or deployed. Pure rules in `app/core/shared_agent_schedule.py` (window and enabled days in Central time, daylight saving handled; unusable settings fall back to the NARROW default, never to always open); `app/services/shared_agent_preflight.py` runs in the dial job just before the handoff and can only HOLD, never cancel: (1) GHL window and days; (2) another handoff for the same lead outstanding or within 24 hours (database); (3) a Voice AI call to the contact in the last 24 hours by ANY agent (one GHL read; a read error holds the job for 10 minutes, it never sends). A held job is released to pending until the moment the rule allows (at least 60 seconds), re-runs every check when it comes back, and never expires (Kes, 2026-12-02). A replay of a job already handed off is never held (its own call must not block itself); a retry after a failed write skips the contact checks but keeps the window. The three window settings are on the Settings page ("GHL Shared Voice Agent - Calling Window") and are validated on save. Tests: `tests/unit/test_shared_agent_preflight.py` (66); seven deliberate bugs were caught. Window CONFIRMED by Kes's screenshot of the GHL workflow `Shared_Voice_Agent` Settings (2026-12-02): Time window "Specific time", 10:00 AM to 8:00 PM (Central, per Kes), all seven days ticked. DECIDED by Kes the same day: the voice agent itself runs 24/7, so the WORKFLOW window is the only GHL limit and decides whether a call is placed; the code default is therefore every day, 10 to 20 Central (an earlier draft defaulted to Mon to Fri because the agent's own enabled days had not been seen; that doubt is closed by Kes's statement, not by a Saturday test call, which C8 can still include). The Settings page changes the days and hours without code. Not verified: GHL's real behaviour for a request outside its window or for a second call in a day (the 22 to 25 hour hold was seen on 23 to 25 Nov), and whether a stored GHL call log can be missing for a call GHL has already placed.
+
+**C5 status (2026-12-02):** built, NOT committed or deployed; Kes approved the wording and confirmed the facts the same day. The wording lives in `docs/shared-voice-agent-new-lead-prompt.md` (four `## name` sections and nothing else, so the file is exactly what the agent gets), read by `app/core/shared_voice_content.py` (version `c5-v1`; replaces the interim `interim-c3` text). Placeholders filled per call: `{{STAFF}}` (`app/core/shared_voice_staff.py`: every team's weekly shifts plus an `At call start` line; a person counts as on shift only with at least 15 minutes left; names and support shifts from the dashboard, the payments person from `ipbc_payment_assistants`; Admissions and IPBC/payments Mon to Fri 9 to 5 Central) and `{{NEXT_ORIENTATION}}`. Transfer rule on this agent (Kes): anyone on shift can take a live transfer or a callback; the Synthflow callback-only rules are unchanged. A broken file, an unfilled placeholder or a field over 3,900 characters raises a critical exception and nothing is sent. Tests: `tests/unit/test_shared_voice_content.py` (65); five deliberate bugs were caught. NOT verified: whether the GHL agent knows the current time during a call (its Timezone setting was not seen); how the wording behaves with the live GHL agent prompt; the real field length limit; the wording inside a built image (the file is copied by the Dockerfile's `docs/` line). The five transfer actions and the booking action are still untested (C7, C8).
+
+First action inside C6 (DONE 2026-12-02 without placing a call): where GHL stores the transcript and summary was read from the existing history of Kes's test contact. The Voice AI call log holds them; the conversation holds only a status and a length; GHL notes were not checked. See the C6 status above. Still to see on a real call in C8: what the call log shows for a transfer, a booking and a no-answer.
+
+## 6. Rollout and real-call verification
+1. Shadow: existing shadow mode; no write, only the record of what would have been sent.
+2. Canary: allowlist of Kes's and Ali's test contacts. Real calls, answered by staff: one per transfer line (admissions, payments, each support line), one booking, one request for an off-shift person (callback booked), one failed transfer (callback booked), voicemail, wrong person, stop request, one Saturday if Saturday is to be used.
+3. Small live trial: allowlist grows to a named group of real New Leads; read results daily.
+4. All New Lead: allowlist emptied. Rollback at any step: set `new_lead_dialer` to `synthflow` (or `off`).
+
+Before step 3, Ali must confirm whether his human-approval-hold and content-scan requirement (his message of 2026-11-25, written for his enterprise agents) applies when Cora, using fixed templates, is the caller.
+
+Until step 4 completes, no one but the Cora request path may write the four call fields on a real lead.
+
+## 7. Decisions and open items
+1. **Held `off` jobs:** expiry after 24 hours? (Kes; recommended yes.)
+2. **Adapter:** Cora's own adapter following the reference caller's contract (recommended), or call into Ali's TypeScript port when it exists (Ali).
+3. **Ali:** does the approval-hold and content-scan requirement apply here?
+4. **Unverified until real calls:** where GHL stores the transcript and summary; how a failed transfer shows in what Cora can read; whether the agent can see the current time (matters for held calls and the availability note); whether the five transfer actions and the booking action work and what numbers and calendar they use; the maximum length of the script and facts fields (assumed 4,000 characters); whether the workflow window really is 10 AM to 8 PM Central and when it was set; whether Voice AI honours Call DND (Cora checks it first regardless).
+5. **Live support roster values** (`transfer_callback_only_teams`, `transfer_live_people`, `support_staff_roster`) were not read; code defaults are admissions and support callback-only, live people Balamurali and Balakrishna. Confirm in System Controls.
+6. **Opening line and wrong-person hang-up** wording in the GHL agent are not final (Ali asked to approve the Hangup prompt).
+
+## 8. Cost (estimate, not a quote)
+Volume: 305 New Lead calls in 30 days at 2026-10-24 (spec/39 query); today's figure and the average length were not pulled. Illustration at 2 minutes a call: about 610 minutes a month.
+
+| | GHL Voice AI | Synthflow |
+|---|---|---|
+| Per minute, all in | about $0.08 to $0.13 (Kes's earlier notes: up to $0.215) | about $0.08 to $0.16 |
+| About 610 minutes a month | about $50 to $80 (up to $130) | about $50 to $100 |
+
+Sources: web search on 2026-12-01 (GHL help centre pricing article and third-party guides; Synthflow docs and third-party guides). They disagree, and Cora's actual Synthflow rate is not in our records (spec/54). At New Lead volume, cost is not the deciding factor. Replace this table with real figures from the invoices and a call-minutes query before anyone relies on it.
+
+## 9. Evals
+Minimum set before C8: for each of criteria 2, 3, 4, 5, 9, 10, 11 at least one passing case and one negative case (a check blocks, the switch is off, a duplicate handoff, a late result, a failed transfer with and without a booked callback). Regression: the existing suites for outbound jobs, campaigns, attempt cap, transfer recovery and staff availability must still pass unchanged.

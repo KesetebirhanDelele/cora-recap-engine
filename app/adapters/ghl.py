@@ -232,21 +232,41 @@ class GHLClient:
         contacts = result.get("contacts", [])
         return contacts[0] if contacts else None
 
-    def list_voice_call_logs(self, page: int = 1, page_size: int = 25) -> list[dict]:
+    def find_contact_exact(self, *, phone: str = "", email: str = "") -> dict | None:
         """
-        GHL Voice AI call logs for the whole location, newest first (spec/35 voice audit).
+        The ONE contact in this location with exactly this phone (E.164) or email, or None (spec/57 C2).
 
-        Each log has id, agentId, contactId, fromNumber, createdAt, duration, summary and `transcript` (one string,
-        lines prefixed "human:" / "bot:"). Needs the Private Integration token (the conversations-scoped token gets 401).
-        Raises on any API error: the caller must report a failed read, never treat it as "no calls".
+        Uses GHL's duplicate check (`GET /contacts/search/duplicate`), which matches exactly; `search_contact_by_phone`
+        above is fuzzy and must not pick the person a call is placed to. Phone numbers and emails are never logged.
         """
         self.settings.validate_for_ghl_reads()
-        logger.info("GHL list_voice_call_logs | page=%d", page)
-        result = self._request(
-            "GET",
-            "/voice-ai/dashboard/call-logs",
-            params={"locationId": self.settings.ghl_location_id, "page": page, "pageSize": page_size},
-        )
+        if not phone and not email:
+            raise ValueError("find_contact_exact needs a phone or an email")
+        logger.info("GHL find_contact_exact | by=%s value=<redacted>", "phone" if phone else "email")
+        params: dict[str, str] = {"locationId": self.settings.ghl_location_id}
+        if phone:
+            params["number"] = phone
+        if email:
+            params["email"] = email
+        result = self._request("GET", "/contacts/search/duplicate", params=params)
+        return (result or {}).get("contact") or None
+
+    def list_voice_call_logs(self, page: int = 1, page_size: int = 25, contact_id: str | None = None) -> list[dict]:
+        """
+        GHL Voice AI call logs for the whole location, or for one contact when `contact_id` (a GHL contact id) is given
+        (spec/57 C6; verified read-only on a test contact 2026-12-02). Newest first (spec/35 voice audit).
+
+        Each log has id, agentId, contactId, fromNumber, createdAt, duration, summary, executedCallActions and
+        `transcript` (one string, lines prefixed "human:" / "bot:"). Needs the Private Integration token (the
+        conversations-scoped token gets 401). Raises on any API error: the caller must report a failed read, never
+        treat it as "no calls".
+        """
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_voice_call_logs | page=%d contact_filter=%s", page, bool(contact_id))
+        params: dict[str, Any] = {"locationId": self.settings.ghl_location_id, "page": page, "pageSize": page_size}
+        if contact_id:
+            params["contactId"] = contact_id
+        result = self._request("GET", "/voice-ai/dashboard/call-logs", params=params)
         return result.get("callLogs", [])
 
     def search_contacts_by_query(self, query: str) -> list[dict]:

@@ -1,0 +1,438 @@
+"""Spec/57 C6: reading the result of a call handed to the GHL shared voice agent, and feeding Cora's normal processing.
+
+No network, no real GHL, no calls: a fake GHL client and an in-memory SQLite database.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.adapters.ghl import GHLError
+from app.core import shared_voice_result as svr
+from app.models.base import Base
+from app.models.scheduled_job import ScheduledJob
+from app.models.shared_voice_handoff import SharedVoiceHandoff
+from app.services import shared_voice_ingest as ing
+from app.services.shared_voice_handoff import HandoffRequest, hand_off_call
+
+CORA_ID = "+19592022210"          # Cora's lead id is phone-shaped
+GHL_ID = "nggGZQByw53cbL8ws9Xg"
+AGENT = "6b039903795bad597568a7ca"
+OTHER_AGENT = "6ac01cf1c3f750053ed53d60"
+T0 = datetime(2026, 12, 2, 15, 0, 0, tzinfo=timezone.utc)
+
+VOICEMAIL = ("bot: Hi Kes, this is Colaberry's AI assistant. You can say stop calling at any\n"
+             "human: Record your message after the tone.\nbot: Sorry, I didn't catch that.")
+CONVERSATION = ("bot: Hi Kes, this is an AI assistant calling on behalf of Colaberry. Am I speaking with Kes?\n"
+                "human: Yes, this is Kes.\nbot: Great. A team member will follow up with you.\nhuman: Okay thanks, bye.")
+
+
+def log(lid="L1", created=T0 + timedelta(minutes=4), agent=AGENT, transcript=CONVERSATION, duration=42, **kw):
+    base = {"id": lid, "createdAt": created.isoformat().replace("+00:00", "Z"), "agentId": agent,
+            "transcript": transcript, "duration": duration, "summary": "Short call.", "executedCallActions": None}
+    base.update(kw)
+    return base
+
+
+# ── pure ───────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("attempt,expected", [(0, 180), (1, 300), (5, 3600), (6, 3600), (50, 3600), (-1, 180)])
+def test_next_delay(attempt, expected):
+    assert svr.next_delay_seconds(attempt) == expected
+
+
+def test_find_call_log_takes_the_earliest_after_the_write():
+    logs = [log("late", T0 + timedelta(hours=1)), log("early", T0 + timedelta(minutes=2)), log("mid", T0 + timedelta(minutes=30))]
+    assert svr.find_call_log(logs, since=T0)["id"] == "early"
+
+
+def test_find_call_log_ignores_calls_before_the_write_but_allows_clock_slack():
+    assert svr.find_call_log([log("old", T0 - timedelta(hours=3))], since=T0) is None
+    assert svr.find_call_log([log("edge", T0 - timedelta(seconds=3))], since=T0)["id"] == "edge"
+    assert svr.find_call_log([log("edge", T0 - timedelta(seconds=30))], since=T0) is None
+
+
+def test_find_call_log_skips_taken_ids_and_other_agents():
+    logs = [log("a", T0 + timedelta(minutes=1), agent=OTHER_AGENT), log("b", T0 + timedelta(minutes=2)),
+            log("c", T0 + timedelta(minutes=3))]
+    assert svr.find_call_log(logs, since=T0, agent_id=AGENT, taken_ids={"b"})["id"] == "c"
+    assert svr.find_call_log(logs, since=T0, agent_id=AGENT)["id"] == "b"
+    assert svr.find_call_log(logs, since=T0)["id"] == "a"            # no agent filter configured
+
+
+def test_find_call_log_tolerates_bad_rows_and_a_naive_since():
+    logs = [{"id": "x", "createdAt": "garbage"}, {"createdAt": T0.isoformat()}, {}, log("ok", T0 + timedelta(minutes=1))]
+    assert svr.find_call_log(logs, since=T0.replace(tzinfo=None))["id"] == "ok"
+    assert svr.find_call_log([], since=T0) is None
+
+
+@pytest.mark.parametrize("transcript,duration,expected", [
+    (VOICEMAIL, 16, ("voicemail", "voicemail")),
+    (CONVERSATION, 42, ("completed", "")),
+    ("", 0, ("no-answer", "")),
+    (None, 30, ("no-answer", "")),
+    ("bot: Hi Kes, this is an AI assistant.", 4, ("no-answer", "")),          # bot spoke, nobody answered, very short
+    ("bot: Hi Kes, this is an AI assistant.", 30, ("completed", "")),          # long silent call still goes to analysis
+    ("plain text without speaker labels", 20, ("completed", "")),
+    ("human: Please leave a message after the beep.", 12, ("voicemail", "voicemail")),
+    ("human: I can't come to the phone right now.", 9, ("voicemail", "voicemail")),
+])
+def test_classify_call(transcript, duration, expected):
+    assert svr.classify_call(transcript, duration) == expected
+
+
+def test_a_long_real_conversation_that_mentions_a_message_is_not_voicemail():
+    t = "bot: Hi.\nhuman: " + "I would like to leave a message for my manager about the schedule and ask many things. " * 6
+    assert svr.classify_call(t, 120)[0] == "completed"      # the greeting rule only trusts SHORT person-side text
+
+
+def test_payload_shape_and_compatibility_with_the_existing_call_pipeline():
+    from app.api.routes.webhooks import normalize_synthflow_payload
+    from app.worker.jobs.call_processing import _infer_voice_agent, normalize_synthflow_outcome
+
+    payload = svr.build_call_payload(log(executedCallActions=[{"actionType": "CALL_TRANSFER"}]), cora_contact_id=CORA_ID,
+                                     ghl_contact_id=GHL_ID, reference="SVC-1")
+    assert payload["call_id"] == "L1" and payload["contact_id"] == CORA_ID and payload["ghl_contact_id"] == GHL_ID
+    assert payload["direction"] == "outbound" and payload["campaign_name"] == "New Lead"
+    assert payload["transcript"] == CONVERSATION and payload["duration"] == payload["duration_seconds"] == 42
+    assert payload["model_id"] == AGENT and payload["dialer"] == "shared_voice_agent"
+    assert payload["handoff_reference"] == "SVC-1"
+    assert "executed_actions" not in payload                                      # Synthflow's shape; GHL's differs (C7)
+    assert payload["ghl_executed_call_actions"] == [{"actionType": "CALL_TRANSFER"}]
+    # The existing intake leaves our fields as they are and reads the same status and agent:
+    normalised = normalize_synthflow_payload(payload)
+    assert normalised["call_id"] == "L1" and normalised["contact_id"] == CORA_ID and normalised["campaign_name"] == "New Lead"
+    assert normalize_synthflow_outcome(normalised) == "completed"
+    assert _infer_voice_agent(normalised) == "NewLead"
+
+
+def test_voicemail_payload_routes_to_the_voicemail_path():
+    from app.worker.jobs.call_processing import VOICEMAIL_STATUSES, normalize_synthflow_outcome
+
+    p = svr.build_call_payload(log(transcript=VOICEMAIL, duration=16), cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
+    assert normalize_synthflow_outcome(p) in VOICEMAIL_STATUSES and p["end_call_reason"] == "voicemail"
+
+
+# ── database ───────────────────────────────────────────────────────────────────
+
+class FakeGhl:
+    def __init__(self, logs=None, error=None):
+        self.logs, self.error, self.calls = list(logs or []), error, []
+
+    def list_voice_call_logs(self, page=1, page_size=25, contact_id=None):
+        self.calls.append(contact_id)
+        if self.error:
+            raise self.error
+        return self.logs
+
+
+@pytest.fixture
+def session():
+    eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    with Session(eng) as s:
+        yield s
+    eng.dispose()
+
+
+def seed(session, job_id="job-1", *, status="handed_to_ghl", written=T0, ghl_call_id=None, contact=GHL_ID, cora=CORA_ID):
+    now = datetime.now(timezone.utc)
+    session.add(ScheduledJob(id=job_id, job_type="launch_outbound_call", entity_type="lead", entity_id=cora, run_at=now,
+                             status="completed", payload_json={"contact_id": cora, "phone_number": cora, "campaign_name": "New Lead"},
+                             version=0, created_at=now, updated_at=now))
+    session.add(SharedVoiceHandoff(id=str(uuid.uuid4()), job_id=job_id, reference=f"SVC-{job_id}", contact_id=contact,
+                                   campaign_name="New Lead", status=status, written_at=written, ghl_call_id=ghl_call_id))
+    session.commit()
+
+
+def jobs(session, job_type):
+    return session.scalars(select(ScheduledJob).where(ScheduledJob.job_type == job_type)).all()
+
+
+def row(session, job_id="job-1"):
+    return session.scalars(select(SharedVoiceHandoff).where(SharedVoiceHandoff.job_id == job_id)).one()
+
+
+def run(session, ghl, *, now=T0 + timedelta(minutes=5), attempt=0, agent_id=AGENT, job_id="job-1"):
+    return ing.ingest_handoff_result(session, ghl, job_id, now=now, attempt=attempt, agent_id=agent_id)
+
+
+def test_the_call_log_is_attached_once_and_processing_is_scheduled_once(session):
+    seed(session)
+    ghl = FakeGhl([log()])
+    out = run(session, ghl)
+    assert out.status == "ingested" and out.call_id == "L1" and ghl.calls == [GHL_ID]
+    assert row(session).ghl_call_id == "L1" and row(session).result_at is not None
+    (job,) = jobs(session, "process_call_event")
+    assert job.entity_id == "L1" and job.payload_json["contact_id"] == CORA_ID
+    assert job.payload_json["call_status"] == "completed" and job.payload_json["handoff_reference"] == "SVC-job-1"
+    again = run(session, ghl)
+    assert again.status == "already" and len(jobs(session, "process_call_event")) == 1
+
+
+def test_no_call_log_yet_means_wait_and_look_again(session):
+    seed(session)
+    out = run(session, FakeGhl([]), attempt=2)
+    assert out.status == "waiting" and out.delay_seconds == svr.next_delay_seconds(2) and out.reasons == ["no_call_log_yet"]
+    assert jobs(session, "process_call_event") == []
+
+
+def test_a_call_that_arrives_a_day_late_is_still_read(session):
+    seed(session)
+    late = log("late", T0 + timedelta(hours=22))
+    assert run(session, FakeGhl([late]), now=T0 + timedelta(hours=23)).status == "ingested"
+
+
+def test_after_36_hours_with_no_call_it_gives_up_once_with_a_code(session):
+    seed(session)
+    out = run(session, FakeGhl([]), now=T0 + timedelta(hours=37))
+    assert out.status == "gave_up" and out.reasons == ["no_call_result_36h"]
+    assert row(session).error == "no_call_result_36h" and jobs(session, "process_call_event") == []
+
+
+def test_a_ghl_read_error_is_not_no_call_it_waits_and_only_gives_up_after_36_hours(session):
+    seed(session)
+    err = GHLError("boom", status_code=502)
+    soon = run(session, FakeGhl(error=err), now=T0 + timedelta(minutes=5))
+    assert soon.status == "waiting" and soon.reasons == ["GHLError:502"]
+    late = run(session, FakeGhl(error=err), now=T0 + timedelta(hours=40))
+    assert late.status == "gave_up" and late.reasons == ["GHLError:502_36h"]
+
+
+def test_a_call_before_the_write_and_another_agents_call_are_not_this_handoff(session):
+    seed(session)
+    logs = [log("before", T0 - timedelta(hours=5)), log("interview", T0 + timedelta(minutes=3), agent=OTHER_AGENT)]
+    assert run(session, FakeGhl(logs)).status == "waiting"
+
+
+def test_two_handoffs_for_one_contact_each_take_their_own_call_log(session):
+    seed(session, "job-1", written=T0)
+    seed(session, "job-2", written=T0 + timedelta(hours=26))
+    logs = [log("first", T0 + timedelta(minutes=3)), log("second", T0 + timedelta(hours=26, minutes=3))]
+    assert run(session, FakeGhl(logs), now=T0 + timedelta(hours=27), job_id="job-2").call_id == "second"
+    assert run(session, FakeGhl(logs), now=T0 + timedelta(hours=27), job_id="job-1").call_id == "first"
+    assert {r.ghl_call_id for r in session.scalars(select(SharedVoiceHandoff))} == {"first", "second"}
+
+
+def test_two_handoffs_minutes_apart_do_not_fight_over_the_same_call_log(session):
+    """Both calls are after both writes; the second handoff must skip the call log the first one already took."""
+    seed(session, "job-1", written=T0)
+    seed(session, "job-2", written=T0 + timedelta(minutes=1))
+    logs = [log("A", T0 + timedelta(minutes=3)), log("B", T0 + timedelta(minutes=10))]
+    now = T0 + timedelta(minutes=15)
+    assert run(session, FakeGhl(logs), now=now, job_id="job-1").call_id == "A"
+    second = run(session, FakeGhl(logs), now=now, job_id="job-2")
+    assert second.status == "ingested" and second.call_id == "B"
+
+
+def test_losing_the_call_log_to_another_reader_changes_nothing(session):
+    seed(session)
+    with patch.object(session, "commit", side_effect=IntegrityError("x", {}, Exception("dup"))):
+        out = run(session, FakeGhl([log()]))
+    assert out.status == "waiting" and out.reasons == ["call_log_taken"]
+    session.expire_all()
+    assert row(session).ghl_call_id is None and jobs(session, "process_call_event") == []
+
+
+@pytest.mark.parametrize("status,expected", [("pending", "not_handed"), ("failed", "not_handed")])
+def test_only_handed_off_calls_are_read(session, status, expected):
+    seed(session, status=status)
+    assert run(session, FakeGhl([log()])).status == expected
+
+
+def test_an_unknown_handoff_is_reported_not_crashed(session):
+    assert run(session, FakeGhl([log()]), job_id="nope").status == "missing_handoff"
+
+
+def test_a_missing_dial_job_falls_back_to_the_ghl_contact_id(session):
+    seed(session)
+    session.delete(session.get(ScheduledJob, "job-1"))
+    session.commit()
+    run(session, FakeGhl([log()]))
+    assert jobs(session, "process_call_event")[0].payload_json["contact_id"] == GHL_ID
+
+
+def test_the_existing_pipeline_stores_it_as_a_new_lead_call_by_the_new_lead_agent(session):
+    from app.worker.jobs.call_processing import _create_call_event
+
+    seed(session)
+    run(session, FakeGhl([log()]))
+    payload = jobs(session, "process_call_event")[0].payload_json
+    ev = _create_call_event(session, payload["call_id"], payload, payload["call_status"])
+    assert (ev.call_id, ev.contact_id, ev.direction, ev.status) == ("L1", CORA_ID, "outbound", "completed")
+    assert ev.campaign_name == "New Lead" and ev.voice_agent == "NewLead" and ev.model_id == AGENT
+    assert ev.transcript == CONVERSATION and ev.duration_seconds == 42 and ev.call_started_at is not None
+    assert ev.raw_payload_json["dialer"] == "shared_voice_agent"
+
+
+# ── a reader job exists for every handed-off call ──────────────────────────────
+
+class FakeWriteGhl:
+    """Just enough GHL for hand_off_call to succeed."""
+    FIELDS = [{"id": f"f-{k}", "name": f"call_{k}", "fieldKey": f"contact.call_{k}"}
+              for k in ("purpose", "organization", "script", "facts")]
+
+    def __init__(self):
+        self.custom: dict[str, str] = {}
+        self.writes = 0
+
+    def find_contact_exact(self, *, phone="", email=""):
+        return {"id": GHL_ID}
+
+    def get_contact(self, cid):
+        return {"contact": {"id": GHL_ID, "phone": CORA_ID, "customFields": [{"id": k, "value": v} for k, v in self.custom.items()]}}
+
+    def get_location_fields(self):
+        return self.FIELDS
+
+    def update_contact_fields(self, cid, updates, *, mode_flags=None):
+        self.writes += 1
+        self.custom.update(updates)
+        return {}
+
+
+LIVE = SimpleNamespace(shadow_mode_enabled=False, ghl_writes_enabled=True)
+
+
+def request(job_id="job-9"):
+    return HandoffRequest(job_id=job_id, purpose="p", organization="o", script="s", facts="f", contact_id=CORA_ID,
+                          campaign_name="New Lead")
+
+
+def test_handing_off_a_call_schedules_exactly_one_reader_three_minutes_later(session):
+    res = hand_off_call(session, FakeWriteGhl(), LIVE, request(), now=T0)
+    assert res.status == "handed_to_ghl"
+    (job,) = jobs(session, ing.INGEST_JOB_TYPE)
+    assert job.entity_id == "job-9" and job.payload_json == {"handoff_job_id": "job-9", "attempt": 0}
+    run_at = job.run_at if job.run_at.tzinfo else job.run_at.replace(tzinfo=timezone.utc)
+    assert run_at == T0 + timedelta(seconds=180)
+
+
+def test_replaying_the_dial_job_never_adds_a_second_reader_but_restores_a_lost_one(session):
+    ghl = FakeWriteGhl()
+    hand_off_call(session, ghl, LIVE, request(), now=T0)
+    assert hand_off_call(session, ghl, LIVE, request(), now=T0).status == "already_handed"
+    assert len(jobs(session, ing.INGEST_JOB_TYPE)) == 1 and ghl.writes == 1
+    for j in jobs(session, ing.INGEST_JOB_TYPE):
+        session.delete(j)                                    # the reader job was lost
+    session.commit()
+    assert hand_off_call(session, ghl, LIVE, request(), now=T0).status == "already_handed"
+    assert len(jobs(session, ing.INGEST_JOB_TYPE)) == 1 and ghl.writes == 1
+
+
+def test_a_finished_reader_is_not_recreated(session):
+    ghl = FakeWriteGhl()
+    hand_off_call(session, ghl, LIVE, request(), now=T0)
+    jobs(session, ing.INGEST_JOB_TYPE)[0].status = "completed"
+    session.commit()
+    hand_off_call(session, ghl, LIVE, request(), now=T0)
+    assert len(jobs(session, ing.INGEST_JOB_TYPE)) == 1
+
+
+def test_a_shadow_or_refused_handoff_creates_no_reader(session):
+    hand_off_call(session, FakeWriteGhl(), SimpleNamespace(shadow_mode_enabled=True, ghl_writes_enabled=True), request())
+    hand_off_call(session, FakeWriteGhl(), LIVE, HandoffRequest(job_id="j", purpose="", organization="o", script="", facts="f", contact_id=CORA_ID))
+    assert jobs(session, ing.INGEST_JOB_TYPE) == []
+
+
+# ── the worker job ─────────────────────────────────────────────────────────────
+
+def run_job(session, outcome=None, *, attempt=0, claimed=True, raises=None, agent_id=AGENT):
+    from app.worker.jobs import shared_voice_jobs as sj
+
+    job = MagicMock(id="rj", payload_json={"handoff_job_id": "job-1", "attempt": attempt})
+    cm = MagicMock()
+    cm.__enter__ = MagicMock(return_value=session)
+    cm.__exit__ = MagicMock(return_value=False)
+    m = SimpleNamespace()
+    with patch.object(sj, "get_settings", return_value=SimpleNamespace(ghl_shared_voice_agent_id=agent_id)), \
+         patch.object(sj, "get_worker_id", return_value="w"), \
+         patch.object(sj, "get_sync_session", return_value=cm), \
+         patch.object(sj, "claim_job", return_value=job if claimed else None), \
+         patch.object(sj, "mark_running"), \
+         patch.object(sj, "complete_job") as complete, \
+         patch.object(sj, "create_exception") as exc, \
+         patch("app.adapters.ghl.GHLClient"), \
+         patch("app.services.shared_voice_ingest.ingest_handoff_result", side_effect=raises, return_value=outcome) as ingest:
+        sj.ingest_shared_voice_call_job("rj")
+    m.complete, m.exception, m.ingest = complete, exc, ingest
+    return m
+
+
+def test_the_job_does_nothing_when_it_cannot_claim(session):
+    m = run_job(session, claimed=False)
+    m.ingest.assert_not_called()
+    m.complete.assert_not_called()
+
+
+def test_waiting_reschedules_the_next_look_with_the_next_attempt_number(session):
+    m = run_job(session, ing.IngestOutcome("waiting", delay_seconds=300), attempt=1)
+    (nxt,) = jobs(session, ing.INGEST_JOB_TYPE)
+    assert nxt.entity_id == "job-1" and nxt.payload_json == {"handoff_job_id": "job-1", "attempt": 2}
+    m.complete.assert_called_once()
+    m.exception.assert_not_called()
+    assert m.ingest.call_args.kwargs["agent_id"] == AGENT and m.ingest.call_args.kwargs["attempt"] == 1
+
+
+@pytest.mark.parametrize("status", ["ingested", "already", "not_handed", "missing_handoff"])
+def test_finished_outcomes_do_not_reschedule(session, status):
+    m = run_job(session, ing.IngestOutcome(status))
+    assert jobs(session, ing.INGEST_JOB_TYPE) == []
+    m.complete.assert_called_once()
+    m.exception.assert_not_called()
+
+
+def test_giving_up_raises_one_warning_and_does_not_reschedule(session):
+    m = run_job(session, ing.IngestOutcome("gave_up", reasons=["no_call_result_36h"]))
+    assert jobs(session, ing.INGEST_JOB_TYPE) == []
+    assert m.exception.call_count == 1 and m.exception.call_args.kwargs["type"] == "shared_voice_no_result"
+    assert m.exception.call_args.kwargs["severity"] == "warning"
+
+
+@pytest.mark.parametrize("attempt,alerts", [(0, 0), (2, 0), (3, 1), (4, 0), (12, 1)])
+def test_a_crash_never_ends_the_chain_and_alerts_only_on_repeats(session, attempt, alerts):
+    m = run_job(session, attempt=attempt, raises=KeyError("boom"))
+    (nxt,) = jobs(session, ing.INGEST_JOB_TYPE)
+    assert nxt.payload_json["attempt"] == attempt + 1
+    m.complete.assert_called_once()
+    assert m.exception.call_count == alerts
+    if alerts:
+        assert m.exception.call_args.kwargs["type"] == "shared_voice_ingest_failed"
+
+
+def test_the_job_works_without_an_agent_id_setting_and_warns(session):
+    m = run_job(session, ing.IngestOutcome("ingested"), agent_id=None)
+    assert m.ingest.call_args.kwargs["agent_id"] == ""
+
+
+def test_the_job_is_registered_and_routed_to_a_queue():
+    from app.worker.jobs.shared_voice_jobs import ingest_shared_voice_call_job
+    from app.worker.main import _JOB_QUEUE_ATTRS, get_job_registry
+
+    assert get_job_registry()["ingest_shared_voice_call"] is ingest_shared_voice_call_job
+    assert _JOB_QUEUE_ATTRS["ingest_shared_voice_call"] == "rq_default_queue"
+
+
+def test_the_ghl_client_filters_call_logs_by_contact_only_when_asked():
+    import httpx
+
+    from app.adapters.ghl import GHLClient
+    from app.config.settings import Settings
+
+    s = Settings(_env_file=None, ghl_api_key="k", ghl_location_id="loc-1", ghl_retry_max=0, ghl_timeout_seconds=5)
+    http = MagicMock(spec=httpx.Client)
+    resp = MagicMock(spec=httpx.Response, status_code=200, content=b"x")
+    resp.json.return_value = {"callLogs": [{"id": "a"}]}
+    http.request.return_value = resp
+    client = GHLClient(settings=s, _http=http)
+    assert client.list_voice_call_logs(contact_id=GHL_ID, page_size=20) == [{"id": "a"}]
+    assert http.request.call_args.kwargs["params"] == {"locationId": "loc-1", "page": 1, "pageSize": 20, "contactId": GHL_ID}
+    client.list_voice_call_logs()
+    assert "contactId" not in http.request.call_args.kwargs["params"]
