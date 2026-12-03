@@ -3520,3 +3520,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 **Kes set aside:** the "Am I speaking with {{contact.first_name}}?" greeting change; transfer handling until the C7 decision.
 
 **Other open items (not started):** C7 booking/transfer results into Cora; C8 staged rollout (Ali to say whether the approval-hold and content-check requirement applies); voicemail/phone-menu detection for shared agent calls (the 11:27 menu was not recognised); older on-shift note reads `ipbc_assistants` while Settings saves `ipbc_payment_assistants`; release spacing of held jobs after a long pause; the production server's webhook secret appears on three lines with one value; a parked item has a calendar reminder on 2026-12-17.
+
+## 2026-12-03 - Do-not-call fix DEPLOYED (about 12:59 PM Central) and the held result released
+- Commit 23735f9, merged into `feat/ghl-call-conversation-sync` (50825dd); full suite on the merge 3080 passed, 117 skipped, 7 known failures. No schema change. Database backup `/root/backups/pre-optout-fix-*.sql.gz` (243 MB, complete). Server 19131fc -> 50825dd.
+- Checked: all services up; api and dashboard 200; no error lines; new rule present in the worker; dialer still `synthflow` (nothing saved); no open exceptions; no failed jobs.
+- Released the held reader for the second manual call (2 s, "Will try to connect you"): read as completed, intent `partial_engagement`, lead marked cold, no retry; follow-up jobs completed; no call or message queued; no open task on the contact; Cora added only its transcript note (1:01 PM). Do-not-call count unchanged (2454) and the contact is not marked. A text, a call and a "TEST ACCOUNT." note on that contact at 12:25-12:27 PM carry a staff user and are not Cora's.
+- Not verified: a shared agent call with a real conversation read back under the new rule on the live server (only the replay before deploy); the AI analysis step on shared agent transcripts. The 2 s screener-style call was classed `completed`, not voicemail/no-answer: add to the voicemail/phone-menu detection item.
+- This closes the "LIVE BUG" in the handoff above.
