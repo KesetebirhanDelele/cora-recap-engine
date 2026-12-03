@@ -1,6 +1,6 @@
 # Release plan: New Lead calls through the GHL shared voice agent (spec 57, C1 to C6)
 
-Status: PLAN, written 2026-12-03. Nothing here has been run. Each of the two approvals below is separate.
+Status: approval A was given and RUN on 2026-12-02 about 11:25 PM Central (see PROGRESS.md); approval B (the test call) has NOT been given. Each of the two approvals below is separate.
 
 | Approval | Covers | Effect on live calling |
 |---|---|---|
@@ -84,11 +84,11 @@ Restore from the backup only if data is damaged.
 3. On the server, enter the lead (the secret is read from the server settings and never shown; replace the number):
 ```
 cd /opt/cora-recap-engine
-S=$(grep '^CORA_INBOUND_WEBHOOK_SECRET=' .env | cut -d= -f2-)
+S=$(grep '^CORA_INBOUND_WEBHOOK_SECRET=' .env | tail -1 | cut -d= -f2-)
 curl -s -X POST http://localhost:8000/v1/webhooks/leads/new_lead -H "X-Cora-Webhook-Secret: $S" -H 'Content-Type: application/json' -d '{"phone":"+1XXXXXXXXXX","first_name":"Kes"}'
 unset S
 ```
-Expected: accepted. The call is scheduled in the next free slot, so allow some minutes. (That setting exists in the local `.env`; confirm it on the server first with `grep -c '^CORA_INBOUND_WEBHOOK_SECRET=' .env`, which prints 1.)
+Expected: accepted. The call is scheduled in the next free slot, so allow some minutes. (On the server that setting appears on three lines with one same value, checked 2026-12-02; `tail -1` takes one.)
 
 4. On the call: say you are Kes; ask "what time is it?"; ask to book a callback and complete it; then ask to be transferred to someone on shift; end the call.
 
@@ -123,4 +123,4 @@ The last query is what C7 (transfer and booking results) will be built from. The
 Build C7 from the real transfer and booking data, then plan a small live trial. Before any real New Lead goes through the shared agent: Ali confirms whether the approval-step and content-check requirement applies; the behaviour of held jobs released together after a long pause is checked; Kes gives the go.
 
 ## Not verified by anyone yet
-How GHL reports a transfer, a booking or a no-answer; whether the GHL workflow limits which contacts it accepts; the real length limit of the GHL fields; SSH access to the server from this session.
+How GHL reports a transfer, a booking or a no-answer; whether the GHL workflow limits which contacts it accepts; the real length limit of the GHL fields.
