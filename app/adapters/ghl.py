@@ -269,6 +269,27 @@ class GHLClient:
         result = self._request("GET", "/voice-ai/dashboard/call-logs", params=params)
         return result.get("callLogs", [])
 
+    def list_contact_appointments(self, contact_id: str) -> list[dict]:
+        """
+        Every appointment GHL holds for one contact (spec/57 C7; read verified 2026-12-03). Each has id, calendarId,
+        startTime, dateAdded (both without an offset, Central), appointmentStatus and deleted. Read-only. Raises on any
+        API error: the caller must report a failed read, never treat it as "no appointment".
+        """
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_contact_appointments")
+        result = self._request("GET", f"/contacts/{contact_id}/appointments")
+        return result.get("events", [])
+
+    def list_contact_tasks(self, contact_id: str) -> list[dict]:
+        """
+        Every task on one contact (spec/57 C7; read verified 2026-12-03): id, title, assignedTo, dueDate, completed.
+        Read-only. Raises on any API error: an unreadable list is never "no open task".
+        """
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_contact_tasks")
+        result = self._request("GET", f"/contacts/{contact_id}/tasks")
+        return result.get("tasks", [])
+
     def search_contacts_by_query(self, query: str) -> list[dict]:
         """All contacts GHL returns for a free-text query (email, phone, name).
         Callers needing an exact match must filter the result themselves."""

@@ -203,15 +203,21 @@ def run_call_analysis(job_id: str) -> None:
                 from app.models.lead_state import LeadState
                 from sqlalchemy import select
 
+                shared = _is_shared_voice_call(call_event)
                 ea = (call_event.raw_payload_json or {}).get("executed_actions") if call_event else None
                 dur = call_event.duration_seconds if call_event else None
 
+                # A shared agent call's actions are applied AFTER the lead's words, so a stop request outranks a booking.
                 intent_result = detect_intent(
                     transcript,
-                    executed_actions=ea,
+                    executed_actions=None if shared else ea,
                     duration_seconds=dur,
-                    lead_words_only=_is_shared_voice_call(call_event),
+                    lead_words_only=shared,
                 )
+                if shared:
+                    from app.core import shared_voice_actions as sva
+
+                    intent_result = sva.resolve_intent(intent_result, sva.outcome_of(call_event.raw_payload_json))
 
                 if intent_result is not None and intent_result.get("intent") == "carrier_message" and call_event is not None:
                     # A carrier / phone-system recording is not a conversation: keep it out of the reports (spec/44, Kes 2026-10-26).

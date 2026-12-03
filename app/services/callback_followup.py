@@ -555,11 +555,20 @@ def process_call(session: Session, settings: Any, call_event: Any, analysis: Any
     """Failed-transfer follow-up for one analysed call. Returns None when no follow-up is needed (a human was not asked for, a
     transfer connected, or a callback was already booked on the call) or the call was already handled. Never raises."""
     try:
+        from app.core import shared_voice_actions as sva
         from app.core import transfer_recovery as tr
         from app.core.intent_detection import _extract_executed_actions
+        from app.core.shared_voice_result import DIALER
 
         ea = (call_event.raw_payload_json or {}).get("executed_actions")
-        if not tr.needs_callback(call_event.detected_intent, ea):
+        shared = (call_event.raw_payload_json or {}).get("dialer") == DIALER
+        if shared:
+            # spec/57 C7: this follow-up's wording says nobody was connected, so for a GHL shared agent call it runs only
+            # when a person was asked for and no transfer was tried. A transfer attempt gets the staff task alone.
+            outcome = sva.outcome_of(call_event.raw_payload_json)
+            if sva.followup_reason(call_event.detected_intent, outcome) != sva.ASKED_NOT_CONNECTED:
+                return None
+        elif not tr.needs_callback(call_event.detected_intent, ea):
             return None
         target = _extract_executed_actions(ea).get("transfer_target") or ""
         kind = tr.target_kind(ea)                                   # the team the failed transfer aimed at
@@ -574,9 +583,11 @@ def process_call(session: Session, settings: Any, call_event: Any, analysis: Any
         if started.tzinfo is None:
             started = started.replace(tzinfo=timezone.utc)
         requested = cf.resolve_day_clock(getattr(analysis, "requested_day", ""), getattr(analysis, "requested_clock", ""), started) or ""
-        happened = cf.describe_call_outcome(
-            ea, started=started, direction=getattr(call_event, "direction", ""), campaign=call_event.campaign_name,
-            directory=cf.parse_directory(_cfg(session, settings, "staff_directory", None)))
+        directory = cf.parse_directory(_cfg(session, settings, "staff_directory", None))
+        happened = (sva.describe(sva.ASKED_NOT_CONNECTED, outcome, started=started, directory=directory) if shared
+                    else cf.describe_call_outcome(
+                        ea, started=started, direction=getattr(call_event, "direction", ""),
+                        campaign=call_event.campaign_name, directory=directory))
         return follow_up(
             session, settings, source="call", source_id=call_event.call_id or call_event.id, contact_id=contact_id, kind=kind,
             target_name=target, callback_wanted=True,          # a failed transfer is itself proof the caller asked for a person (transfer_recovery)

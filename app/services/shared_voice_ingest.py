@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.ghl import GHLError
+from app.core import shared_voice_actions as sva
 from app.core.shared_voice_result import (
     MAX_WAIT,
     build_call_payload,
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 INGEST_JOB_TYPE = "ingest_shared_voice_call"
 FIRST_LOOK_DELAY_SECONDS = 180
+# How long after the call a booking whose appointment cannot be READ is looked up again before staff are asked to check.
+APPOINTMENT_READ_WAIT = timedelta(minutes=30)
 
 _LIVE_JOB_STATUSES = ("pending", "claimed", "running", "completed")
 
@@ -122,9 +125,29 @@ def ingest_handoff_result(
         cora_contact_id = row.contact_id
     campaign = str((cora_job.payload_json or {}).get("campaign_name") or "") if cora_job is not None else ""
 
+    booking_ran, transfers = sva.parse_actions(log.get("executedCallActions"))
+    appointments: list[dict] | None = []
+    if booking_ran:
+        started = _log_started(log) or written
+        try:
+            appointments = sva.match_appointments(
+                client.list_contact_appointments(row.contact_id), call_started=started,
+                duration_seconds=int(log.get("duration") or 0),
+            )
+        except GHLError as exc:
+            code = f"appointments_GHLError:{getattr(exc, 'status_code', None)}"
+            if now - started < APPOINTMENT_READ_WAIT:
+                return IngestOutcome("waiting", delay_seconds=next_delay_seconds(attempt), reasons=[code])
+            logger.warning("shared voice ingest: appointment not readable, staff will check | job_id=%s", handoff_job_id)
+            appointments = None
+
+    dial_phone = str((cora_job.payload_json or {}).get("phone_number") or "") if cora_job is not None else ""
     payload = build_call_payload(
         log, cora_contact_id=cora_contact_id, ghl_contact_id=row.contact_id, reference=row.reference,
         campaign_name=campaign or row.campaign_name or "New Lead",
+        outcome=sva.build_outcome(booking_ran, appointments, transfers),
+        phone=dial_phone or (cora_contact_id if cora_contact_id.startswith("+") else ""),
+        lead_name=_lead_name(client, row.contact_id),
     )
     call_id = payload["call_id"]
 
@@ -146,6 +169,26 @@ def ingest_handoff_result(
     logger.info("shared voice ingest: call handed to processing | job_id=%s call_id=%s status=%s",
                 handoff_job_id, call_id, payload["call_status"])
     return IngestOutcome("ingested", call_id=call_id)
+
+
+def _log_started(log: dict) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(log.get("createdAt") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return _aware(dt)
+
+
+def _lead_name(client, ghl_contact_id: str) -> str:
+    """The contact's name for tasks and reports. A convenience: any failure leaves it empty."""
+    try:
+        found = client.get_contact(ghl_contact_id)
+        contact = found.get("contact", found)
+        name = " ".join(str(contact.get(k) or "").strip() for k in ("firstName", "lastName")).strip()
+        return name.title() if name and (name.islower() or name.isupper()) else name
+    except Exception as exc:  # noqa: BLE001 - the call result matters more than the name
+        logger.warning("shared voice ingest: contact name not read: %s", type(exc).__name__)
+        return ""
 
 
 def _give_up(session: Session, row: SharedVoiceHandoff, code: str) -> IngestOutcome:
