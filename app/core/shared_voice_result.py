@@ -1,0 +1,116 @@
+"""
+Turning a GHL Voice AI call log into the call record Cora already processes (spec/57, chunk C6). Pure functions.
+
+Where GHL keeps a finished call (read-only check on a test contact, 2026-12-02): the Voice AI call log has the transcript
+("human:" / "bot:" lines, the same shape Cora already reads for Synthflow), the summary, the duration and the agent id.
+The conversation holds only a "completed" record and a length. GHL's log says nothing about voicemail or no-answer, so
+the status below is a RULE on the transcript and the length. Those rules are UNVERIFIED against many real calls
+(voicemail passed on 2 test calls); spec/57 C8 re-checks them.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.core.intent_detection import human_text, is_voicemail_greeting
+
+# A call with no spoken answer that lasted this long or less did not connect (no-answer).
+NO_ANSWER_MAX_SECONDS = 5
+
+# The call log is expected within minutes, but GHL holds a second call for a contact until the next day (22 to 25 hours
+# seen), so the reader waits this long before telling someone.
+MAX_WAIT = timedelta(hours=36)
+
+# Seconds between looks at GHL for one handoff, by attempt number; the last value repeats.
+_RETRY_DELAYS = (180, 300, 600, 900, 1800, 3600)
+
+# A call log is matched to a handoff if it was created no earlier than this much before the field write.
+CLOCK_SLACK = timedelta(seconds=5)
+
+AGENT_LABEL = "Cora Outbound NewLead - GHL shared voice agent"   # contains "NewLead": Cora reads it as the New Lead agent
+DIALER = "shared_voice_agent"
+
+
+def next_delay_seconds(attempt: int) -> int:
+    """Wait before look number `attempt` (0 = the first look after the handoff)."""
+    return _RETRY_DELAYS[min(max(attempt, 0), len(_RETRY_DELAYS) - 1)]
+
+
+def _created(log: dict) -> datetime | None:
+    raw = str(log.get("createdAt") or "")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def find_call_log(logs: list[dict], *, since: datetime, taken_ids: set[str] | frozenset[str] = frozenset(),
+                  agent_id: str = "") -> dict | None:
+    """The EARLIEST call log made after `since` (the field write), not already attached to another handoff, and, when
+    `agent_id` is given, made by that agent. A call before the write belongs to something else."""
+    floor = (since if since.tzinfo else since.replace(tzinfo=timezone.utc)) - CLOCK_SLACK
+    best: tuple[datetime, dict] | None = None
+    for log in logs:
+        lid = str(log.get("id") or "")
+        created = _created(log)
+        if not lid or created is None or lid in taken_ids or created < floor:
+            continue
+        if agent_id and str(log.get("agentId") or "") != agent_id:
+            continue
+        if best is None or created < best[0]:
+            best = (created, log)
+    return best[1] if best else None
+
+
+def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple[str, str]:
+    """(status, end_call_reason) in the vocabulary Cora's call processing already routes on.
+
+    voicemail  -> the person-side text is a voicemail greeting          -> voicemail tier path
+    no-answer  -> nothing said by a person and the call was very short  -> logged, no downstream processing
+    completed  -> everything else                                       -> call analysis
+    """
+    text = (transcript or "").strip()
+    dur = duration_seconds if isinstance(duration_seconds, int) else 0
+    if not text:
+        return "no-answer", ""
+    human = human_text(text)
+    if human is not None and is_voicemail_greeting(human):
+        return "voicemail", "voicemail"
+    if human is not None and not human.strip() and dur <= NO_ANSWER_MAX_SECONDS:
+        return "no-answer", ""
+    return "completed", ""
+
+
+def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, reference: str,
+                       campaign_name: str = "New Lead") -> dict[str, Any]:
+    """A Synthflow-shaped completed-call payload for `process_call_event`, built from one GHL call log.
+
+    contact_id is CORA's lead id (so the lead state, the launch record and the caps line up), not GHL's. The raw GHL
+    transfer/booking actions are kept under their own key for spec/57 C7 and are NOT put in `executed_actions`
+    (Cora reads that key in Synthflow's shape; GHL's is different)."""
+    transcript = str(log.get("transcript") or "")
+    raw_duration = log.get("duration")
+    duration = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
+    status, reason = classify_call(transcript, duration)
+    return {
+        "call_id": str(log.get("id")),
+        "contact_id": cora_contact_id,
+        "direction": "outbound",
+        "call_status": status,
+        "status": status,
+        "end_call_reason": reason,
+        "transcript": transcript,
+        "duration": duration,
+        "duration_seconds": duration,
+        "start_time": str(log.get("createdAt") or ""),
+        "model_id": str(log.get("agentId") or ""),
+        "lead_name": "",
+        "Agent": AGENT_LABEL,
+        "campaign_name": campaign_name,
+        "summary": str(log.get("summary") or ""),
+        "dialer": DIALER,
+        "ghl_contact_id": ghl_contact_id,
+        "handoff_reference": reference,
+        "ghl_executed_call_actions": log.get("executedCallActions"),
+    }

@@ -70,6 +70,13 @@ class ModeFlags:
     # in the service layer BEFORE any tag/field write. Independent of
     # ghl_write_mode, same reasoning as ai_cold_lead_tagging_enabled. Default off.
     explorer_queue_tagging_enabled: bool
+    # Who may place New Lead outbound calls (spec/57): "synthflow" (default) | "off". Normalised by
+    # app.core.new_lead_dialer.normalize_dialer, so an unknown stored value reads as "synthflow". Last field with a
+    # default so existing constructors keep working.
+    new_lead_dialer: str = "synthflow"
+    # Canary list for the shared voice agent (spec/57 C3): comma-separated contact ids or phone numbers, raw text.
+    # Parsed by app.core.new_lead_dialer.parse_allowlist. Empty = nobody until spec/57 C8.
+    new_lead_shared_agent_allowlist: str = ""
 
     @property
     def ghl_writes_enabled(self) -> bool:
@@ -91,6 +98,8 @@ class ModeFlags:
             "cold_lead_campaign_paused": self.cold_lead_campaign_paused,
             "ai_cold_lead_tagging_enabled": self.ai_cold_lead_tagging_enabled,
             "explorer_queue_tagging_enabled": self.explorer_queue_tagging_enabled,
+            "new_lead_dialer": self.new_lead_dialer,
+            "new_lead_shared_agent_allowlist": self.new_lead_shared_agent_allowlist,
             # derived
             "ghl_writes_enabled": self.ghl_writes_enabled,
         }
@@ -162,6 +171,13 @@ def get_mode_flags(session: Session, settings: Settings) -> ModeFlags:
             "explorer_queue_tagging_enabled", session, settings,
             fallback=getattr(settings, "explorer_queue_tagging_enabled", False),
         )
+        from app.core.new_lead_dialer import DEFAULT_DIALER, normalize_dialer
+        new_lead_dialer = normalize_dialer(
+            get_str("new_lead_dialer", session, settings, fallback=DEFAULT_DIALER)
+        )
+        new_lead_shared_agent_allowlist = get_str(
+            "new_lead_shared_agent_allowlist", session, settings, fallback=""
+        )
     except Exception:
         logger.warning(
             "get_mode_flags: DB read failed — using safe shadow defaults",
@@ -183,6 +199,8 @@ def get_mode_flags(session: Session, settings: Settings) -> ModeFlags:
         cold_lead_campaign_paused=cold_lead_campaign_paused,
         ai_cold_lead_tagging_enabled=ai_cold_lead_tagging_enabled,
         explorer_queue_tagging_enabled=explorer_queue_tagging_enabled,
+        new_lead_dialer=new_lead_dialer,
+        new_lead_shared_agent_allowlist=new_lead_shared_agent_allowlist,
     )
 
 

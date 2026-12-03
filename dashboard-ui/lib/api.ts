@@ -254,6 +254,10 @@ export interface ModeFlags {
   system_paused: boolean;
   outbound_campaigns_paused: boolean;
   cold_lead_campaign_paused: boolean;
+  // Who places New Lead calls (spec/57). Only "synthflow" and "off" can be set today.
+  new_lead_dialer: "synthflow" | "shared_voice_agent" | "off";
+  // Canary list for the shared voice agent: comma-separated contact ids or phone numbers. Empty = nobody (until go-live).
+  new_lead_shared_agent_allowlist: string;
   ghl_writes_enabled: boolean;
 }
 

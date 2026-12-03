@@ -1737,6 +1737,19 @@ def save_settings_config(
                 detail=f"Extra no-call dates must be YYYY-MM-DD, separated by commas. Not readable: {', '.join(invalid)}",
             )
 
+    # spec/57 C4: GHL's calling window for the shared voice agent. A bad value would silently change when calls are
+    # requested, so refuse the whole save (the reader falls back to the narrow default anyway, but say so here).
+    _shared_keys = ("shared_agent_active_days", "shared_agent_active_start_hour", "shared_agent_active_end_hour")
+    if any(k in body.values for k in _shared_keys):
+        from app.core.shared_agent_schedule import validate_settings
+
+        problem = validate_settings(*(body.values.get(k) for k in _shared_keys))
+        if problem:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Shared voice agent calling window: {problem}",
+            )
+
     now = datetime.now(tz=timezone.utc)
     operator = body.operator_id.strip()
 
@@ -1903,6 +1916,8 @@ _ALLOWED_MODE_KEYS = frozenset({
     "cold_lead_campaign_paused",
     "ai_cold_lead_tagging_enabled",
     "explorer_queue_tagging_enabled",
+    "new_lead_dialer",
+    "new_lead_shared_agent_allowlist",
 })
 
 _BOOL_MODE_KEYS = frozenset({
@@ -2037,6 +2052,30 @@ def update_mode(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"ghl_write_mode must be 'shadow' or 'live', got {value!r}",
                 )
+        elif key == "new_lead_dialer":
+            # spec/57: synthflow | shared_voice_agent | off. Anything else is refused, never guessed.
+            from app.core.new_lead_dialer import SELECTABLE_DIALERS, SHARED_VOICE_AGENT
+
+            chosen = value.strip().lower()
+            if chosen not in SELECTABLE_DIALERS:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"new_lead_dialer must be one of: {', '.join(sorted(SELECTABLE_DIALERS))}, got {value!r}",
+                )
+            if chosen == SHARED_VOICE_AGENT and not settings.ghl_api_key:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Cannot choose the shared voice agent: GHL_API_KEY is not set",
+                )
+        elif key == "new_lead_shared_agent_allowlist":
+            from app.core.new_lead_dialer import validate_allowlist
+
+            problem = validate_allowlist(value)
+            if problem:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"new_lead_shared_agent_allowlist: {problem}",
+                )
 
     # ── Safety pre-flight: going live requires credentials ───────────────────
     enabling_outbound = body.flags.get("shadow_mode_enabled", "").lower() == "false"
@@ -2066,7 +2105,9 @@ def update_mode(
     context_note = body.reason.strip() if body.reason else "updated via dashboard"
 
     for key, value in body.flags.items():
-        value_normalized = value.strip().lower() if key in _BOOL_MODE_KEYS else value.strip()
+        value_normalized = (
+            value.strip().lower() if key in _BOOL_MODE_KEYS or key == "new_lead_dialer" else value.strip()
+        )
 
         # Read old value for audit
         old_row = session.execute(

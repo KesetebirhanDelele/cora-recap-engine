@@ -378,6 +378,112 @@ def _availability_note(session, settings) -> str:
         return ""
 
 
+def _shared_agent_staff_block(session, settings) -> str:
+    """The staff block for the shared voice agent (spec/57 C5): live names and shifts from the dashboard settings.
+    The payments person is read from `ipbc_payment_assistants`, the key the Settings page really saves (the older
+    `ipbc_assistants` is only a fallback)."""
+    from app.core.app_config import get_str
+    from app.core.shared_voice_staff import staff_block
+
+    payments = get_str("ipbc_payment_assistants", session, settings, "") or get_str("ipbc_assistants", session, settings, "")
+    return staff_block(
+        datetime.now(tz=timezone.utc),
+        get_str("admissions_assistants", session, settings, ""),
+        payments,
+        get_str("support_staff_roster", session, settings, ""),
+    )
+
+
+_SHARED_AGENT_HOLD_SECONDS = 300   # GHL writes not live: wait and re-check (a short loop would spam the log)
+
+
+def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phone, campaign_name, job_id) -> None:
+    """spec/57 C3: place this New Lead call through the GHL shared voice agent instead of Synthflow.
+
+    Runs AFTER every check and after the shadow-mode block, with the job already 'running'. Every outcome ends the job
+    one way or another (completed, released to pending, or failed); exactly one dialer places a given call. Never writes
+    a phone number to a log or exception."""
+    from app.adapters.ghl import GHLClient
+    from app.core.shared_voice_content import build_new_lead_content
+    from app.services.shared_voice_handoff import HandoffRequest, hand_off_call
+
+    try:
+        # Inside the try: a broken wording file or an unfilled placeholder must surface, never be sent.
+        content = build_new_lead_content(_shared_agent_staff_block(session, settings))
+        request = HandoffRequest(
+            job_id=job_id, purpose=content.purpose, organization=content.organization, script=content.script,
+            facts=content.facts, contact_id=contact_id or "", phone=phone or "", campaign_name=campaign_name or "",
+        )
+        with GHLClient(settings=settings) as client:
+            # spec/57 C4: GHL's window and enabled days, and one call per contact per 24 hours. A held job is never
+            # dropped and never expires (Kes, 2026-12-02): it comes back when the rule allows and re-runs every check.
+            from app.core.app_config import get_str
+            from app.core.shared_agent_schedule import parse_schedule
+            from app.services.shared_agent_preflight import check_preflight
+
+            schedule = parse_schedule(
+                get_str("shared_agent_active_days", session, settings, "0,1,2,3,4,5,6"),
+                get_str("shared_agent_active_start_hour", session, settings, "10"),
+                get_str("shared_agent_active_end_hour", session, settings, "20"),
+            )
+            pre = check_preflight(session, client, request, schedule)
+            if pre.action == "defer":
+                wait = max(60, int((pre.defer_until - datetime.now(tz=timezone.utc)).total_seconds()) + 1)
+                logger.info(
+                    "launch_outbound_call_job: shared agent held | job_id=%s reason=%s until=%s",
+                    job_id, pre.reason, pre.defer_until.isoformat(),
+                )
+                release_job_to_pending(session, job, defer_seconds=wait)
+                session.commit()
+                return
+            result = hand_off_call(session, client, flags, request)
+    except Exception as exc:     # a bug or an unreadable setting must not lose the job silently
+        logger.exception("launch_outbound_call_job: shared voice handoff crashed | job_id=%s", job_id)
+        create_exception(
+            session, type="shared_voice_handoff_failed", severity="critical",
+            context={"job_id": job_id, "error": type(exc).__name__}, entity_type="lead", entity_id=contact_id,
+        )
+        fail_job(session, job, reason=type(exc).__name__)
+        session.commit()
+        raise
+
+    status = result.status
+    logger.info(
+        "launch_outbound_call_job: shared voice handoff | job_id=%s status=%s reasons=%s reference=%s",
+        job_id, status, result.reasons, result.reference,
+    )
+    if status in ("handed_to_ghl", "already_handed"):
+        if status == "handed_to_ghl" and result.verified_written is False:
+            # Escalation (spec/57 section 4): the value GHL holds is not what we wrote; the call may say the wrong thing.
+            create_exception(
+                session, type="shared_voice_readback_mismatch", severity="critical",
+                context={"job_id": job_id, "reference": result.reference}, entity_type="lead", entity_id=contact_id,
+            )
+        complete_job(session, job)
+    elif status == "in_progress":
+        release_job_to_pending(session, job, defer_seconds=60)     # another worker holds this job's handoff
+    elif status == "shadow":
+        # GHL writes are not live, so this dialer cannot place the call. Not Synthflow: the operator chose the shared agent.
+        logger.warning("launch_outbound_call_job: shared agent chosen but GHL writes are not live — holding | job_id=%s", job_id)
+        release_job_to_pending(session, job, defer_seconds=_SHARED_AGENT_HOLD_SECONDS)
+    elif status == "refused":
+        # Retrying cannot help (no such contact, no phone, bad request): visible, not retried.
+        create_exception(
+            session, type="shared_voice_handoff_refused", severity="warning",
+            context={"job_id": job_id, "reasons": result.reasons}, entity_type="lead", entity_id=contact_id,
+        )
+        fail_job(session, job, reason=",".join(result.reasons))
+    else:  # failed: GHL error; the handoff row is reconciled on retry
+        create_exception(
+            session, type="shared_voice_handoff_failed", severity="critical",
+            context={"job_id": job_id, "reasons": result.reasons}, entity_type="lead", entity_id=contact_id,
+        )
+        fail_job(session, job, reason=",".join(result.reasons))
+        session.commit()
+        raise RuntimeError("shared voice handoff failed: " + ",".join(result.reasons))
+    session.commit()
+
+
 def launch_outbound_call_job(job_id: str) -> None:
     """
     Worker job: invoke Synthflow Make Call workflow.
@@ -426,6 +532,26 @@ def launch_outbound_call_job(job_id: str) -> None:
             if _campaign == "cold lead":
                 logger.info(
                     "launch_outbound_call_job: cold lead campaign paused — releasing | "
+                    "campaign=%r job_id=%s", _campaign, job_id,
+                )
+                release_job_to_pending(session, job, defer_seconds=60)
+                session.commit()
+                return
+
+        # ── New Lead dialer switch (spec/57 C1) ───────────────────────────────
+        # new_lead_dialer == "off": nobody places New Lead calls. Held (not cancelled) like the pause switches so no
+        # lead is dropped. Sits here, before the guards that call GHL, so a held job costs no GHL lookups every
+        # 60 seconds. The campaign is read the same way the dial code below reads it (payload first, then the lead's
+        # stored campaign), because jobs from voicemail retries or requeues can lack campaign_name in the payload.
+        from app.core import new_lead_dialer as _nld
+        if getattr(flags, "new_lead_dialer", _nld.DEFAULT_DIALER) == _nld.OFF:
+            _p = job.payload_json or {}
+            _campaign = _p.get("campaign_name") or _lead_campaign_name(
+                session, _p.get("contact_id") or _p.get("phone_number", "")
+            )
+            if _nld.is_new_lead_campaign(_campaign):
+                logger.info(
+                    "launch_outbound_call_job: new_lead_dialer is off — releasing | "
                     "campaign=%r job_id=%s", _campaign, job_id,
                 )
                 release_job_to_pending(session, job, defer_seconds=60)
@@ -688,6 +814,22 @@ def launch_outbound_call_job(job_id: str) -> None:
                 },
             )
             complete_job(session, job)
+            return
+
+        # ── New Lead dialer choice (spec/57 C3) ───────────────────────────────
+        # After every check and the shadow block above. Cold Lead and Inbound always stay on Synthflow; New Lead goes to
+        # the shared voice agent only when the dialer setting says so AND the lead is on the canary list.
+        _dialer = _nld.choose_dialer(
+            getattr(flags, "new_lead_dialer", _nld.DEFAULT_DIALER),
+            campaign_name,
+            _nld.parse_allowlist(getattr(flags, "new_lead_shared_agent_allowlist", "")),
+            contact_id, phone,
+        )
+        if _dialer == _nld.SHARED_VOICE_AGENT:
+            _hand_off_to_shared_agent(
+                session, job, settings, flags,
+                contact_id=contact_id, phone=phone, campaign_name=campaign_name, job_id=job_id,
+            )
             return
 
         try:
