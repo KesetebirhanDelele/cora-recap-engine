@@ -154,3 +154,16 @@ Sources: web search on 2026-12-01 (GHL help centre pricing article and third-par
 
 ## 9. Evals
 Minimum set before C8: for each of criteria 2, 3, 4, 5, 9, 10, 11 at least one passing case and one negative case (a check blocks, the switch is off, a duplicate handoff, a late result, a failed transfer with and without a booked callback). Regression: the existing suites for outbound jobs, campaigns, attempt cap, transfer recovery and staff availability must still pass unchanged.
+
+## 10. Cold Lead switch (added 2026-12-03, Kes)
+
+Kes: calls are needed for the Cold Lead campaign, and each campaign must be switchable to GHL separately. Sections 1-9 were written for New Lead; this section extends the same mechanism to Cold Lead. Inbound stays on Synthflow.
+
+- Settings: `cold_lead_dialer` (`synthflow` default, `shared_voice_agent`, `off`) and `cold_lead_shared_agent_allowlist`. Same rules as the New Lead pair; each campaign reads only its own. An empty Cold Lead list means nobody (`COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = False`).
+- `off` holds Cold Lead jobs (never expires). The older `cold_lead_campaign_paused` switch also still holds them.
+- All pre-call checks, shadow mode, the GHL window, the one-call-per-person-per-day cap, the after-call reader, bookings, transfers and the staff notice apply unchanged.
+- Wording: `docs/shared-voice-agent-cold-lead-prompt.md` (version `cold-v1`), same facts as New Lead. Approved by Kes 2026-12-03 for release.
+- Calls are recorded under the Cold Lead agent label.
+- A cold lead who re-engages and is moved to the New Lead campaign then follows the New Lead switch.
+
+Acceptance: with the Cold Lead switch on GHL and one number on its list, only that cold lead is handed to GHL, with the cold wording; New Lead is unaffected, and the reverse. Tests: `tests/unit/test_cold_lead_shared_agent.py`.

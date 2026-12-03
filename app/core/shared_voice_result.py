@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.intent_detection import human_text, is_voicemail_greeting
+from app.core.new_lead_dialer import is_cold_lead_campaign
 from app.core.shared_voice_actions import booked_executed_actions, parse_actions
 
 # A call with no spoken answer that lasted this long or less did not connect (no-answer).
@@ -29,6 +30,7 @@ _RETRY_DELAYS = (180, 300, 600, 900, 1800, 3600)
 CLOCK_SLACK = timedelta(seconds=5)
 
 AGENT_LABEL = "Cora Outbound NewLead - GHL shared voice agent"   # contains "NewLead": Cora reads it as the New Lead agent
+COLD_AGENT_LABEL = "Cora Outbound ColdLead - GHL shared voice agent"
 DIALER = "shared_voice_agent"
 
 
@@ -113,7 +115,7 @@ def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, 
         "start_time": str(log.get("createdAt") or ""),
         "model_id": str(log.get("agentId") or ""),
         "lead_name": lead_name,
-        "Agent": AGENT_LABEL,
+        "Agent": COLD_AGENT_LABEL if is_cold_lead_campaign(campaign_name) else AGENT_LABEL,
         "campaign_name": campaign_name,
         "summary": str(log.get("summary") or ""),
         "dialer": DIALER,

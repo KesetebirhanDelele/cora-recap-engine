@@ -3553,3 +3553,20 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Not verified live: any shared agent call through C7, a real task, staff email or reminder; the dashboard pages in a browser.
 - Next: a test call that books and transfers, after about noon Central on 2026-12-04 (one call per person per 24 h); tell Rose first. Open: phone-number match for the one-call cap; task descriptions not sent to GHL; voicemail / call-screener detection; script wording; C8.
 
+
+## 2026-12-03 - Explorer staff-call catch-up SENT (spec/49; run only, no code change)
+- Dec 2 6:56 AM CT push checked: Ali confirmed all three call fields stored on all 14 contacts, call times matching. Ali: the outreach-list drop is expected (only people active in the last 14 days stay).
+- Kes said "send". 30-day Rose/Taiwo catch-up sent 2:32 PM CT (--days 30 --call-fields --send): 76 rows, 54 left out (no Explorer tag), 1 batch, matched 58, unmatched 18, written 11, unchanged 15, rejected_future 0. By caller: matched 57 rose + 1 taiwo; unmatched 16 rose + 2 taiwo. Success mark now 2026-12-03T20:32:44Z.
+- NOT verified: that Ali stored the fields from this send (the other 32 matched are probably the "enriched" ones, but our tool does not read that count). No Taiwo row confirmed as stored yet.
+- Held: the 6 Cora (cora_ai) rows, until Ali says the pause rule that leaves Cora out is live; re-check who qualifies before sending.
+
+
+## 2026-12-03 - Cold Lead GHL switch built locally (spec/57 section 10; branch feat/shared-agent-cold-lead; NOT committed, NOT deployed)
+- Confirmed from code: the released shared-agent switch moves New Lead only.
+- Built: separate `cold_lead_dialer` and test list; dashboard now has one card per campaign ("New Lead calls: GHL or Synthflow", "Cold Lead calls: GHL or Synthflow"); Cold Lead call wording draft; Cold Lead agent label. Defaults are Synthflow, so a deploy changes no live calling.
+- Open: Kes to approve the Cold Lead wording; browser check of the dashboard; no real Cold Lead call through GHL yet.
+- Local check ready 2026-12-03: dashboard API rebuilt in Docker, page served by the local `npm run dev` on port 3000; page and settings endpoint answer 200; local shadow mode on, call workers stopped, both dialers synthflow. Not production. Kes's browser check pending.
+
+## 2026-12-03 - Cold Lead GHL switch: approved for commit and deploy
+- Kes checked the local page (screenshot: both campaign cards render, both on Synthflow, empty test lists) and said "commit and deploy" after being asked to do so once happy with the Cold Lead wording. Click-through of save/switch buttons not reported.
+- Tests: 3202 passed, 117 skipped, 7 known earlier failures; frontend type check clean.

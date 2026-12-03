@@ -77,6 +77,9 @@ class ModeFlags:
     # Canary list for the shared voice agent (spec/57 C3): comma-separated contact ids or phone numbers, raw text.
     # Parsed by app.core.new_lead_dialer.parse_allowlist. Empty = nobody until spec/57 C8.
     new_lead_shared_agent_allowlist: str = ""
+    # The same two settings for Cold Lead calls, switched independently of New Lead (Kes, 2026-12-03).
+    cold_lead_dialer: str = "synthflow"
+    cold_lead_shared_agent_allowlist: str = ""
 
     @property
     def ghl_writes_enabled(self) -> bool:
@@ -100,6 +103,8 @@ class ModeFlags:
             "explorer_queue_tagging_enabled": self.explorer_queue_tagging_enabled,
             "new_lead_dialer": self.new_lead_dialer,
             "new_lead_shared_agent_allowlist": self.new_lead_shared_agent_allowlist,
+            "cold_lead_dialer": self.cold_lead_dialer,
+            "cold_lead_shared_agent_allowlist": self.cold_lead_shared_agent_allowlist,
             # derived
             "ghl_writes_enabled": self.ghl_writes_enabled,
         }
@@ -178,6 +183,12 @@ def get_mode_flags(session: Session, settings: Settings) -> ModeFlags:
         new_lead_shared_agent_allowlist = get_str(
             "new_lead_shared_agent_allowlist", session, settings, fallback=""
         )
+        cold_lead_dialer = normalize_dialer(
+            get_str("cold_lead_dialer", session, settings, fallback=DEFAULT_DIALER)
+        )
+        cold_lead_shared_agent_allowlist = get_str(
+            "cold_lead_shared_agent_allowlist", session, settings, fallback=""
+        )
     except Exception:
         logger.warning(
             "get_mode_flags: DB read failed — using safe shadow defaults",
@@ -201,6 +212,8 @@ def get_mode_flags(session: Session, settings: Settings) -> ModeFlags:
         explorer_queue_tagging_enabled=explorer_queue_tagging_enabled,
         new_lead_dialer=new_lead_dialer,
         new_lead_shared_agent_allowlist=new_lead_shared_agent_allowlist,
+        cold_lead_dialer=cold_lead_dialer,
+        cold_lead_shared_agent_allowlist=cold_lead_shared_agent_allowlist,
     )
 
 

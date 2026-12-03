@@ -398,18 +398,18 @@ _SHARED_AGENT_HOLD_SECONDS = 300   # GHL writes not live: wait and re-check (a s
 
 
 def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phone, campaign_name, job_id) -> None:
-    """spec/57 C3: place this New Lead call through the GHL shared voice agent instead of Synthflow.
+    """spec/57: place this New Lead or Cold Lead call through the GHL shared voice agent instead of Synthflow.
 
     Runs AFTER every check and after the shadow-mode block, with the job already 'running'. Every outcome ends the job
     one way or another (completed, released to pending, or failed); exactly one dialer places a given call. Never writes
     a phone number to a log or exception."""
     from app.adapters.ghl import GHLClient
-    from app.core.shared_voice_content import build_new_lead_content
+    from app.core.shared_voice_content import build_content
     from app.services.shared_voice_handoff import HandoffRequest, hand_off_call
 
     try:
         # Inside the try: a broken wording file or an unfilled placeholder must surface, never be sent.
-        content = build_new_lead_content(_shared_agent_staff_block(session, settings))
+        content = build_content(campaign_name, _shared_agent_staff_block(session, settings))
         request = HandoffRequest(
             job_id=job_id, purpose=content.purpose, organization=content.organization, script=content.script,
             facts=content.facts, contact_id=contact_id or "", phone=phone or "", campaign_name=campaign_name or "",
@@ -538,20 +538,21 @@ def launch_outbound_call_job(job_id: str) -> None:
                 session.commit()
                 return
 
-        # ── New Lead dialer switch (spec/57 C1) ───────────────────────────────
-        # new_lead_dialer == "off": nobody places New Lead calls. Held (not cancelled) like the pause switches so no
-        # lead is dropped. Sits here, before the guards that call GHL, so a held job costs no GHL lookups every
-        # 60 seconds. The campaign is read the same way the dial code below reads it (payload first, then the lead's
-        # stored campaign), because jobs from voicemail retries or requeues can lack campaign_name in the payload.
+        # ── Campaign dialer switches: "off" (spec/57) ──────────────────────────
+        # new_lead_dialer / cold_lead_dialer == "off": nobody places that campaign's calls. Held (not cancelled) like
+        # the pause switches so no lead is dropped. Sits here, before the guards that call GHL, so a held job costs no
+        # GHL lookups every 60 seconds. The campaign is read the same way the dial code below reads it (payload first,
+        # then the lead's stored campaign), because jobs from voicemail retries or requeues can lack campaign_name.
         from app.core import new_lead_dialer as _nld
-        if getattr(flags, "new_lead_dialer", _nld.DEFAULT_DIALER) == _nld.OFF:
+        _off = _nld.off_campaigns(flags)
+        if _off:
             _p = job.payload_json or {}
             _campaign = _p.get("campaign_name") or _lead_campaign_name(
                 session, _p.get("contact_id") or _p.get("phone_number", "")
             )
-            if _nld.is_new_lead_campaign(_campaign):
+            if _nld.campaign_key(_campaign) in _off:
                 logger.info(
-                    "launch_outbound_call_job: new_lead_dialer is off — releasing | "
+                    "launch_outbound_call_job: campaign dialer is off — releasing | "
                     "campaign=%r job_id=%s", _campaign, job_id,
                 )
                 release_job_to_pending(session, job, defer_seconds=60)
@@ -816,15 +817,10 @@ def launch_outbound_call_job(job_id: str) -> None:
             complete_job(session, job)
             return
 
-        # ── New Lead dialer choice (spec/57 C3) ───────────────────────────────
-        # After every check and the shadow block above. Cold Lead and Inbound always stay on Synthflow; New Lead goes to
-        # the shared voice agent only when the dialer setting says so AND the lead is on the canary list.
-        _dialer = _nld.choose_dialer(
-            getattr(flags, "new_lead_dialer", _nld.DEFAULT_DIALER),
-            campaign_name,
-            _nld.parse_allowlist(getattr(flags, "new_lead_shared_agent_allowlist", "")),
-            contact_id, phone,
-        )
+        # ── Dialer choice (spec/57) ────────────────────────────────────────────
+        # After every check and the shadow block above. New Lead and Cold Lead each go to the shared voice agent only
+        # when their own switch says so AND the lead is on their own test list. Inbound always stays on Synthflow.
+        _dialer = _nld.dialer_for(flags, campaign_name, contact_id, phone)
         if _dialer == _nld.SHARED_VOICE_AGENT:
             _hand_off_to_shared_agent(
                 session, job, settings, flags,
