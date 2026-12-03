@@ -1,10 +1,11 @@
 """
-What the GHL shared voice agent is told for one New Lead call (spec/57 C5).
+What the GHL shared voice agent is told for one New Lead or Cold Lead call (spec/57 C5).
 
 The agent reads four GHL fields: organization, purpose, script, facts (the facts are the ONLY thing it may state). The
 approved wording lives in `docs/shared-voice-agent-new-lead-prompt.md` - four "## name" sections and nothing else, so
 what is in that file is exactly what the agent gets (approved by Kes 2026-12-02; the facts are copied or shortened from
-the live New Lead Synthflow script). Two placeholders are filled on every call:
+the live New Lead Synthflow script). Cold Lead has its own file, `docs/shared-voice-agent-cold-lead-prompt.md`
+(2026-12-03): the same facts, with an opening and tone taken from the live Cold Lead script. Two placeholders are filled on every call:
 
     {{STAFF}}             weekly shifts and who is on shift at call start (app/core/shared_voice_staff.py)
     {{NEXT_ORIENTATION}}  the next orientation date (app/core/orientation.py)
@@ -26,6 +27,9 @@ TEMPLATE_VERSION = "c5-v1"
 
 PROMPT_FILE = Path(__file__).resolve().parents[2] / "docs" / "shared-voice-agent-new-lead-prompt.md"
 
+COLD_TEMPLATE_VERSION = "cold-v1"
+COLD_PROMPT_FILE = PROMPT_FILE.with_name("shared-voice-agent-cold-lead-prompt.md")
+
 SECTIONS = ("organization", "purpose", "script", "facts")
 STAFF_PLACEHOLDER = "{{STAFF}}"
 
@@ -42,9 +46,9 @@ class CallContent:
     version: str = TEMPLATE_VERSION
 
 
-@lru_cache(maxsize=1)
-def _template() -> dict[str, str]:
-    return parse_template(PROMPT_FILE.read_text(encoding="utf-8"))
+@lru_cache(maxsize=2)
+def _template(path: Path = PROMPT_FILE) -> dict[str, str]:
+    return parse_template(path.read_text(encoding="utf-8"))
 
 
 def parse_template(text: str) -> dict[str, str]:
@@ -58,7 +62,20 @@ def parse_template(text: str) -> dict[str, str]:
     return found
 
 
-def build_new_lead_content(staff: str, *, now: datetime | None = None, template: dict[str, str] | None = None) -> CallContent:
+def build_content(campaign_name: str, staff: str, *, now: datetime | None = None) -> CallContent:
+    """The call content for this campaign. A campaign without its own wording raises: never send another's script."""
+    from app.core.new_lead_dialer import COLD_LEAD, NEW_LEAD, campaign_key
+
+    key = campaign_key(campaign_name)
+    if key == NEW_LEAD:
+        return build_new_lead_content(staff, now=now)
+    if key == COLD_LEAD:
+        return build_new_lead_content(staff, now=now, template=_template(COLD_PROMPT_FILE), version=COLD_TEMPLATE_VERSION)
+    raise ValueError("no shared voice agent wording for this campaign")
+
+
+def build_new_lead_content(staff: str, *, now: datetime | None = None, template: dict[str, str] | None = None,
+                           version: str = TEMPLATE_VERSION) -> CallContent:
     """The four field values for one call. `staff` is the text for {{STAFF}} (see shared_voice_staff.staff_block)."""
     if not staff.strip():
         raise ValueError("the staff block is empty")
@@ -73,4 +90,5 @@ def build_new_lead_content(staff: str, *, now: datetime | None = None, template:
             raise ValueError(f"the {name} field is longer than {MAX_FIELD_CHARS} characters")
     return CallContent(
         purpose=filled["purpose"], organization=filled["organization"], script=filled["script"], facts=filled["facts"],
+        version=version,
     )

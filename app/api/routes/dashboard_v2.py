@@ -1918,6 +1918,8 @@ _ALLOWED_MODE_KEYS = frozenset({
     "explorer_queue_tagging_enabled",
     "new_lead_dialer",
     "new_lead_shared_agent_allowlist",
+    "cold_lead_dialer",
+    "cold_lead_shared_agent_allowlist",
 })
 
 _BOOL_MODE_KEYS = frozenset({
@@ -2052,7 +2054,7 @@ def update_mode(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"ghl_write_mode must be 'shadow' or 'live', got {value!r}",
                 )
-        elif key == "new_lead_dialer":
+        elif key in ("new_lead_dialer", "cold_lead_dialer"):
             # spec/57: synthflow | shared_voice_agent | off. Anything else is refused, never guessed.
             from app.core.new_lead_dialer import SELECTABLE_DIALERS, SHARED_VOICE_AGENT
 
@@ -2060,21 +2062,21 @@ def update_mode(
             if chosen not in SELECTABLE_DIALERS:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"new_lead_dialer must be one of: {', '.join(sorted(SELECTABLE_DIALERS))}, got {value!r}",
+                    detail=f"{key} must be one of: {', '.join(sorted(SELECTABLE_DIALERS))}, got {value!r}",
                 )
             if chosen == SHARED_VOICE_AGENT and not settings.ghl_api_key:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail="Cannot choose the shared voice agent: GHL_API_KEY is not set",
                 )
-        elif key == "new_lead_shared_agent_allowlist":
+        elif key in ("new_lead_shared_agent_allowlist", "cold_lead_shared_agent_allowlist"):
             from app.core.new_lead_dialer import validate_allowlist
 
             problem = validate_allowlist(value)
             if problem:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"new_lead_shared_agent_allowlist: {problem}",
+                    detail=f"{key}: {problem}",
                 )
 
     # ── Safety pre-flight: going live requires credentials ───────────────────
@@ -2106,7 +2108,8 @@ def update_mode(
 
     for key, value in body.flags.items():
         value_normalized = (
-            value.strip().lower() if key in _BOOL_MODE_KEYS or key == "new_lead_dialer" else value.strip()
+            value.strip().lower() if key in _BOOL_MODE_KEYS or key in ("new_lead_dialer", "cold_lead_dialer")
+            else value.strip()
         )
 
         # Read old value for audit

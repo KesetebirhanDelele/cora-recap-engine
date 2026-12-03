@@ -75,7 +75,7 @@ export default function SystemControlsClient() {
   const [toast, setToast]         = useState<{ msg: string; ok: boolean } | null>(null);
   const [dialog, setDialog]       = useState<ConfirmDialog | null>(null);
   const [reason, setReason]       = useState("");
-  const [allowlistDraft, setAllowlistDraft] = useState<string | null>(null);   // spec/57 canary list being edited
+  const [allowlistDrafts, setAllowlistDrafts] = useState<Record<string, string | null>>({});   // spec/57 test lists being edited
   const reasonRef                = useRef<HTMLInputElement>(null);
   const pollRef                   = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -372,99 +372,108 @@ export default function SystemControlsClient() {
         </div>
       </Section>
 
-      {/* ── New Lead dialer (spec/57) ─────────────────────────────────────── */}
-      <Section title="New Lead Dialer" icon="☎️">
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          <p style={{ margin: 0, fontSize: "0.875rem", color: "#475569", lineHeight: 1.55 }}>
-            Chooses who places <strong>New Lead</strong> outbound calls. <strong>Synthflow</strong> is today&apos;s dialer.{" "}
-            <strong>Off</strong> holds New Lead calls: nothing is dropped, and held calls go out when you switch back.{" "}
-            <strong>GHL shared voice agent</strong> places the call through GHL, but only for the leads on the test list below; every other New Lead stays on Synthflow. With an empty list nobody goes to the shared agent yet.{" "}
-            <strong>Cold Lead</strong> and <strong>Inbound</strong> are not affected.
-          </p>
-          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
-            {([
-              { value: "synthflow", label: "Synthflow", danger: false,
-                body: "New Lead calls will be placed by Synthflow, as today. Calls held while the dialer was off will go out." },
-              { value: "shared_voice_agent", label: "GHL shared voice agent", danger: true,
-                body: "New Lead calls for the leads on the test list will be placed through GHL by the shared voice agent: Cora writes the call fields and a GHL workflow starts the call. Every other New Lead stays on Synthflow. With an empty test list nobody is sent to the shared agent." },
-              { value: "off", label: "Off", danger: true,
-                body: "No New Lead call will be placed by any dialer. New Lead calls are held, not dropped, and go out when you switch back. Cold Lead and Inbound continue unaffected." },
-            ] as const).map(opt => {
-              const active = (flags.new_lead_dialer ?? "synthflow") === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  disabled={active || phase === "saving"}
-                  onClick={() => openDialog({
-                    title: `Set New Lead dialer to ${opt.label}`,
-                    body: opt.body,
-                    danger: opt.danger,
-                    action: () => runUpdate({ new_lead_dialer: opt.value }, reason),
-                  })}
-                  style={{
-                    padding: "0.5rem 1.25rem", borderRadius: 7, border: "none",
-                    background: active ? "#15803d" : "#e2e8f0",
-                    color: active ? "#fff" : "#0f172a",
-                    fontWeight: 700, fontSize: "0.875rem",
-                    cursor: active || phase === "saving" ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {active ? `${opt.label} (current)` : opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-            <label style={{ fontSize: "0.8rem", fontWeight: 600, color: "#374151" }}>
-              Shared voice agent test list (contact ids or phone numbers, separated by commas)
-            </label>
-            <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
-              <input
-                value={allowlistDraft ?? flags.new_lead_shared_agent_allowlist ?? ""}
-                onChange={e => setAllowlistDraft(e.target.value)}
-                placeholder="empty = nobody"
-                style={{ flex: "1 1 22rem", padding: "0.45rem 0.65rem", border: "1px solid #d1d5db", borderRadius: 6, fontSize: "0.875rem" }}
-              />
-              <button
-                disabled={allowlistDraft === null || phase === "saving"}
-                onClick={() => openDialog({
-                  title: "Save the shared voice agent test list",
-                  body: "Only the leads on this list can be sent to the shared voice agent while the dialer is set to it. Saving an empty list sends nobody.",
-                  danger: false,
-                  action: async () => {
-                    await runUpdate({ new_lead_shared_agent_allowlist: (allowlistDraft ?? "").trim() }, reason);
-                    setAllowlistDraft(null);
-                  },
-                })}
-                style={{
-                  padding: "0.5rem 1.25rem", borderRadius: 7, border: "none",
-                  background: allowlistDraft === null ? "#e2e8f0" : "#2563eb",
-                  color: allowlistDraft === null ? "#94a3b8" : "#fff",
-                  fontWeight: 700, fontSize: "0.875rem",
-                  cursor: allowlistDraft === null || phase === "saving" ? "not-allowed" : "pointer",
-                }}
-              >
-                Save list
-              </button>
-            </div>
-            {last_changed["new_lead_shared_agent_allowlist"] && (
-              <p style={{ margin: 0, fontSize: "0.775rem", color: "#94a3b8" }}>
-                List last changed: {fmtTime(last_changed["new_lead_shared_agent_allowlist"].at)} by {last_changed["new_lead_shared_agent_allowlist"].operator_id}
+      {/* ── Who dials each campaign (spec/57): one card per campaign ──────── */}
+      {([
+        { campaign: "New Lead", other: "Cold Lead", dialerKey: "new_lead_dialer", listKey: "new_lead_shared_agent_allowlist" },
+        { campaign: "Cold Lead", other: "New Lead", dialerKey: "cold_lead_dialer", listKey: "cold_lead_shared_agent_allowlist" },
+      ] as const).map(({ campaign, other, dialerKey, listKey }) => {
+        const allowlistDraft = allowlistDrafts[listKey] ?? null;
+        const setAllowlistDraft = (value: string | null) => setAllowlistDrafts(d => ({ ...d, [listKey]: value }));
+        return (
+          <Section key={dialerKey} title={`${campaign} calls: GHL or Synthflow`} icon="☎️">
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <p style={{ margin: 0, fontSize: "0.875rem", color: "#475569", lineHeight: 1.55 }}>
+                Chooses who places <strong>{campaign}</strong> outbound calls. <strong>Synthflow</strong> is today&apos;s dialer.{" "}
+                <strong>Off</strong> holds {campaign} calls: nothing is dropped, and held calls go out when you switch back.{" "}
+                <strong>GHL shared voice agent</strong> places the call through GHL, but only for the leads on this card&apos;s test list; every other {campaign} stays on Synthflow. With an empty list nobody goes to the shared agent yet.{" "}
+                <strong>{other}</strong> has its own switch, and <strong>Inbound</strong> is not affected.
               </p>
-            )}
-          </div>
-          {flags.system_paused && (
-            <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
-              (system fully paused: no calls are placed whatever this is set to)
-            </span>
-          )}
-          {last_changed["new_lead_dialer"] && (
-            <p style={{ margin: 0, fontSize: "0.775rem", color: "#94a3b8" }}>
-              Last changed: {fmtTime(last_changed["new_lead_dialer"].at)} by {last_changed["new_lead_dialer"].operator_id}
-            </p>
-          )}
-        </div>
-      </Section>
+              <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                {([
+                  { value: "synthflow", label: "Synthflow", danger: false,
+                    body: `${campaign} calls will be placed by Synthflow, as today. Calls held while the dialer was off will go out.` },
+                  { value: "shared_voice_agent", label: "GHL shared voice agent", danger: true,
+                    body: `${campaign} calls for the leads on the ${campaign} test list will be placed through GHL by the shared voice agent: Cora writes the call fields and a GHL workflow starts the call. Every other ${campaign} stays on Synthflow. With an empty test list nobody is sent to the shared agent.` },
+                  { value: "off", label: "Off", danger: true,
+                    body: `No ${campaign} call will be placed by any dialer. ${campaign} calls are held, not dropped, and go out when you switch back. ${other} and Inbound continue unaffected.` },
+                ] as const).map(opt => {
+                  const active = (flags[dialerKey] ?? "synthflow") === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      disabled={active || phase === "saving"}
+                      onClick={() => openDialog({
+                        title: `Set ${campaign} dialer to ${opt.label}`,
+                        body: opt.body,
+                        danger: opt.danger,
+                        action: () => runUpdate({ [dialerKey]: opt.value }, reason),
+                      })}
+                      style={{
+                        padding: "0.5rem 1.25rem", borderRadius: 7, border: "none",
+                        background: active ? "#15803d" : "#e2e8f0",
+                        color: active ? "#fff" : "#0f172a",
+                        fontWeight: 700, fontSize: "0.875rem",
+                        cursor: active || phase === "saving" ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {active ? `${opt.label} (current)` : opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                <label style={{ fontSize: "0.8rem", fontWeight: 600, color: "#374151" }}>
+                  {campaign} GHL test list (contact ids or phone numbers, separated by commas)
+                </label>
+                <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <input
+                    value={allowlistDraft ?? flags[listKey] ?? ""}
+                    onChange={e => setAllowlistDraft(e.target.value)}
+                    placeholder="empty = nobody"
+                    style={{ flex: "1 1 22rem", padding: "0.45rem 0.65rem", border: "1px solid #d1d5db", borderRadius: 6, fontSize: "0.875rem" }}
+                  />
+                  <button
+                    disabled={allowlistDraft === null || phase === "saving"}
+                    onClick={() => openDialog({
+                      title: `Save the ${campaign} GHL test list`,
+                      body: "Only the leads on this list can be sent to the shared voice agent while the dialer is set to it. Saving an empty list sends nobody.",
+                      danger: false,
+                      action: async () => {
+                        await runUpdate({ [listKey]: (allowlistDraft ?? "").trim() }, reason);
+                        setAllowlistDraft(null);
+                      },
+                    })}
+                    style={{
+                      padding: "0.5rem 1.25rem", borderRadius: 7, border: "none",
+                      background: allowlistDraft === null ? "#e2e8f0" : "#2563eb",
+                      color: allowlistDraft === null ? "#94a3b8" : "#fff",
+                      fontWeight: 700, fontSize: "0.875rem",
+                      cursor: allowlistDraft === null || phase === "saving" ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    Save list
+                  </button>
+                </div>
+                {last_changed[listKey] && (
+                  <p style={{ margin: 0, fontSize: "0.775rem", color: "#94a3b8" }}>
+                    List last changed: {fmtTime(last_changed[listKey].at)} by {last_changed[listKey].operator_id}
+                  </p>
+                )}
+              </div>
+              {flags.system_paused && (
+                <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
+                  (system fully paused: no calls are placed whatever this is set to)
+                </span>
+              )}
+              {last_changed[dialerKey] && (
+                <p style={{ margin: 0, fontSize: "0.775rem", color: "#94a3b8" }}>
+                  Last changed: {fmtTime(last_changed[dialerKey].at)} by {last_changed[dialerKey].operator_id}
+                </p>
+              )}
+            </div>
+          </Section>
+        );
+      })}
 
       {/* ── Pre-flight checklist ──────────────────────────────────────────── */}
       <PreflightSection checks={preflight} />
@@ -883,7 +892,9 @@ function ChangeLog({ lastChanged }: { lastChanged: Record<string, { at: string |
     outbound_campaigns_paused:   "Outbound Campaign Pause",
     cold_lead_campaign_paused:   "Cold Lead Campaign Pause",
     new_lead_dialer:             "New Lead Dialer",
-    new_lead_shared_agent_allowlist: "Shared Agent Test List",
+    new_lead_shared_agent_allowlist: "New Lead GHL Test List",
+    cold_lead_dialer:            "Cold Lead Dialer",
+    cold_lead_shared_agent_allowlist: "Cold Lead GHL Test List",
   };
 
   return (

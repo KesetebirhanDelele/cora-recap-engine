@@ -1,5 +1,11 @@
 """
-New Lead dialer switch (spec/57, chunks C1 and C3).
+Outbound dialer switches for New Lead and Cold Lead (spec/57).
+
+Each campaign has its own switch and its own test list, so GHL can be turned on or off for one without touching the
+other (Kes, 2026-12-03): `new_lead_dialer` / `new_lead_shared_agent_allowlist` and `cold_lead_dialer` /
+`cold_lead_shared_agent_allowlist`. The values and rules below are the same for both. Inbound ignores all of it.
+
+New Lead dialer switch (chunks C1 and C3).
 
 One setting, `new_lead_dialer`, says who may place New Lead outbound calls:
 
@@ -13,7 +19,7 @@ stays on Synthflow. While ALLOWLIST_EMPTY_MEANS_EVERYONE is False (until spec/57
 means nobody, so choosing the shared agent without naming a lead changes nothing.
 
 Pure helpers only. Values are stored in `app_config` and read through `app.core.mode_flags.get_mode_flags`, so a dashboard
-change applies to the next job without a restart. New Lead only; Cold Lead and Inbound ignore all of this.
+change applies to the next job without a restart.
 """
 from __future__ import annotations
 
@@ -31,6 +37,9 @@ DEFAULT_DIALER = SYNTHFLOW
 # spec/57 section 6: stays False until the real-call verification (C8) is done and Kes says go. With False, an empty
 # allowlist sends nobody to the shared agent; flipping it to True makes an empty list mean "every New Lead".
 ALLOWLIST_EMPTY_MEANS_EVERYONE = False
+COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = False      # Cold Lead has its own go-live decision
+
+NEW_LEAD, COLD_LEAD = "new lead", "cold lead"
 
 MAX_ALLOWLIST_ENTRIES = 200
 _ENTRY_OK = re.compile(r"^[A-Za-z0-9+\-_. ()]{3,40}$")
@@ -45,11 +54,22 @@ def normalize_dialer(value: object) -> str:
     return cleaned if cleaned in SELECTABLE_DIALERS else DEFAULT_DIALER
 
 
-def is_new_lead_campaign(campaign_name: object) -> bool:
-    """True for the New Lead campaign in any of the spellings in use ("New Lead", "New_Lead", "new lead")."""
+def campaign_key(campaign_name: object) -> str:
+    """'new lead', 'cold lead' or '' for anything else, from any spelling in use ("New Lead", "New_Lead", "cold lead")."""
     if not isinstance(campaign_name, str):
-        return False
-    return campaign_name.strip().lower().replace("_", " ") == "new lead"
+        return ""
+    cleaned = campaign_name.strip().lower().replace("_", " ")
+    return cleaned if cleaned in (NEW_LEAD, COLD_LEAD) else ""
+
+
+def is_new_lead_campaign(campaign_name: object) -> bool:
+    """True for the New Lead campaign in any of the spellings in use."""
+    return campaign_key(campaign_name) == NEW_LEAD
+
+
+def is_cold_lead_campaign(campaign_name: object) -> bool:
+    """True for the Cold Lead campaign in any of the spellings in use."""
+    return campaign_key(campaign_name) == COLD_LEAD
 
 
 # ── Canary list ────────────────────────────────────────────────────────────────
@@ -86,17 +106,47 @@ def lead_on_allowlist(allowlist: frozenset[str], *ids: str) -> bool:
     return any(_entry_key(i) in allowlist for i in ids if isinstance(i, str) and i.strip())
 
 
-def choose_dialer(setting: object, campaign_name: object, allowlist: frozenset[str], *lead_ids: str) -> str:
-    """Who places THIS call. Called at dial time, after every other check. Never raises.
-
-    Cold Lead and Inbound -> Synthflow, always. New Lead -> the setting, except that the shared agent is only used for a
-    lead on the canary list (or for everyone, once ALLOWLIST_EMPTY_MEANS_EVERYONE is switched on and the list is empty).
-    """
-    if not is_new_lead_campaign(campaign_name):
-        return SYNTHFLOW
+def _decide(setting: object, allowlist: frozenset[str], empty_means_everyone: bool, lead_ids: tuple[str, ...]) -> str:
     chosen = normalize_dialer(setting)
     if chosen != SHARED_VOICE_AGENT:
         return chosen
     if not allowlist:
-        return SHARED_VOICE_AGENT if ALLOWLIST_EMPTY_MEANS_EVERYONE else SYNTHFLOW
+        return SHARED_VOICE_AGENT if empty_means_everyone else SYNTHFLOW
     return SHARED_VOICE_AGENT if lead_on_allowlist(allowlist, *lead_ids) else SYNTHFLOW
+
+
+def choose_dialer(setting: object, campaign_name: object, allowlist: frozenset[str], *lead_ids: str) -> str:
+    """The New Lead switch applied to one call. Never raises. Any other campaign -> Synthflow, whatever the setting.
+
+    New Lead -> the setting, except that the shared agent is only used for a lead on the New Lead test list (or for
+    everyone, once ALLOWLIST_EMPTY_MEANS_EVERYONE is switched on and the list is empty).
+    """
+    if not is_new_lead_campaign(campaign_name):
+        return SYNTHFLOW
+    return _decide(setting, allowlist, ALLOWLIST_EMPTY_MEANS_EVERYONE, lead_ids)
+
+
+def choose_cold_dialer(setting: object, campaign_name: object, allowlist: frozenset[str], *lead_ids: str) -> str:
+    """The Cold Lead switch applied to one call; same rules with the Cold Lead setting and list."""
+    if not is_cold_lead_campaign(campaign_name):
+        return SYNTHFLOW
+    return _decide(setting, allowlist, COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE, lead_ids)
+
+
+def dialer_for(flags: object, campaign_name: object, *lead_ids: str) -> str:
+    """Who places THIS call, read from the mode flags. Called at dial time, after every other check. Each campaign reads
+    only its own switch and list; Inbound and unknown campaigns always use Synthflow."""
+    key = campaign_key(campaign_name)
+    if key == NEW_LEAD:
+        return choose_dialer(getattr(flags, "new_lead_dialer", DEFAULT_DIALER), campaign_name,
+                             parse_allowlist(getattr(flags, "new_lead_shared_agent_allowlist", "")), *lead_ids)
+    if key == COLD_LEAD:
+        return choose_cold_dialer(getattr(flags, "cold_lead_dialer", DEFAULT_DIALER), campaign_name,
+                                  parse_allowlist(getattr(flags, "cold_lead_shared_agent_allowlist", "")), *lead_ids)
+    return SYNTHFLOW
+
+
+def off_campaigns(flags: object) -> frozenset[str]:
+    """The campaigns whose switch is set to 'off' (their calls are held)."""
+    pairs = ((NEW_LEAD, "new_lead_dialer"), (COLD_LEAD, "cold_lead_dialer"))
+    return frozenset(key for key, attr in pairs if getattr(flags, attr, DEFAULT_DIALER) == OFF)

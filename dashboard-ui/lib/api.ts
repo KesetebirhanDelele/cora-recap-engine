@@ -258,6 +258,9 @@ export interface ModeFlags {
   new_lead_dialer: "synthflow" | "shared_voice_agent" | "off";
   // Canary list for the shared voice agent: comma-separated contact ids or phone numbers. Empty = nobody (until go-live).
   new_lead_shared_agent_allowlist: string;
+  // The same pair for Cold Lead calls, switched independently of New Lead.
+  cold_lead_dialer: "synthflow" | "shared_voice_agent" | "off";
+  cold_lead_shared_agent_allowlist: string;
   ghl_writes_enabled: boolean;
 }
 
