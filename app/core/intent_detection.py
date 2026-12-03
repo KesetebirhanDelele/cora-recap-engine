@@ -85,6 +85,26 @@ def human_text(transcript: str | None) -> str | None:
     return " ".join(lines) if has_labels else None
 
 
+def lead_words(transcript: str | None) -> str:
+    """Everything the LEAD said in a labelled ('human:' / 'bot:') transcript, as one line of text.
+
+    A line without a label continues the previous speaker: the GHL voice agent splits one utterance over several lines,
+    and its continuation lines must not be read as the lead's (or the lead's be dropped). Used for GHL shared voice
+    agent calls (spec/57), whose own opening line says "You can say stop calling at any time"."""
+    said: list[str] = []
+    speaker = ""
+    for line in (transcript or "").splitlines():
+        head, sep, rest = line.partition(":")
+        label = head.strip().lower()
+        if sep and label in ("human", "bot"):
+            speaker, text = label, rest.strip()
+        else:
+            text = line.strip()
+        if speaker == "human" and text:
+            said.append(text)
+    return " ".join(said)
+
+
 def is_voicemail_greeting(text: str | None) -> bool:
     """True when what the 'person' said is an answering-machine greeting (short, and a voicemail phrase)."""
     t = (text or "").strip()
@@ -469,9 +489,14 @@ def detect_intent(
     *,
     executed_actions: list | None = None,
     duration_seconds: int | None = None,
+    lead_words_only: bool = False,
 ) -> dict[str, Any] | None:
     """
     Detect the primary intent from a call transcript.
+
+    lead_words_only (spec/57, GHL shared voice agent calls ONLY): every wording pattern, including do-not-call and wrong
+    number, is matched against what the lead said, never the agent's lines. False (the default, all Synthflow calls)
+    keeps today's behaviour exactly.
 
     Extended to support live-call signals via executed_actions and duration_seconds.
     Both parameters are optional — existing callers that omit them are unaffected.
@@ -557,14 +582,18 @@ def detect_intent(
 
     # ── 3. Pattern-based intent matching ─────────────────────────────────────
     human_norm = human_norm_text.lower() if human_norm_text is not None else None
+    said = lead_words(stripped).lower() if lead_words_only else ""
     for intent, patterns in _COMPILED:
-        target = human_norm if (human_norm is not None and intent in _CALLBACK_FAMILY) else normalized
+        if lead_words_only:
+            target = said          # nothing said by the lead means nothing to match
+        else:
+            target = human_norm if (human_norm is not None and intent in _CALLBACK_FAMILY) else normalized
         for pattern in patterns:
             if pattern.search(target):
                 entities: dict[str, Any] = {"datetime": None, "channel": None}
 
                 if intent == "callback_with_time":
-                    entities["datetime"] = _extract_callback_datetime(normalized)
+                    entities["datetime"] = _extract_callback_datetime(said if lead_words_only else normalized)
                 elif intent == "request_sms":
                     entities["channel"] = "sms"
                 elif intent == "request_email":

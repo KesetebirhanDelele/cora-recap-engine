@@ -3474,3 +3474,49 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 
 ## 2026-12-03 - Morning check after the spec 57 deploy (read-only, 11:05 AM Central)
 - Since the deploy: 8 outbound calls recorded, all Cold Lead through Synthflow (2 completed, 6 hangup_on_voicemail); 13 dial jobs completed; no failed jobs; no open exceptions; no ERROR / Traceback / CRITICAL lines in the last 8 hours; no handoff rows; no dialer setting saved (reads `synthflow`). This closes the "next real Synthflow call" check for Cold Lead. No New Lead call and no inbound call had been recorded yet.
+
+## 2026-12-03 - First manual test calls on the shared voice agent; do-not-call false positive found
+- Two manual calls requested by Kes, each by writing the four call fields through Cora's handoff service (not through the dial step; dialer left on `synthflow`, test list empty): (1) Kes's own test contact, 11:13 AM Central; Cora's do-not-call mark and attempt cap would have blocked the normal path and were NOT changed. (2) a number Kes gave (the 29 Nov wrong-person test contact, saved first name "John three"), 11:21 AM Central, after all of Cora's protections read clear.
+- Call 1 happened (27 s) and was read back into Cora (C6 works end to end). The agent greeted "Kes", heard "This is Gus", said wrong number and ended; no booking or transfer tested; `executedCallActions` empty.
+- BUG (serious): Cora labelled call 1 `do_not_call` because of the AGENT's own opening line ("You can say 'stop calling' at any time"). `detect_intent` on the agent lines alone returns do_not_call (0.9); on the person's lines alone nothing. Every connected shared-agent call read back would be marked an opt-out. Kes's record was already do-not-call; its status is now closed; GHL DND on that contact is not set.
+- Containment: the result reader for call 2 was cancelled before it ran (audit `result_reader_held`); no shared reader is pending; the second contact has no Cora lead state and no GHL DND. Call 2 had not appeared in GHL's voice call log when checked. Do NOT place or read further shared-agent calls until fixed; do NOT switch `new_lead_dialer` to the shared agent.
+- Proposed fix (needs Kes's approval): for shared-agent calls, run opt-out intents on the person's lines only; add tests using this transcript; deploy; then re-schedule the held reader for call 2.
+
+## 2026-12-03 - Workflow-triggered test call analysed (booking worked, transfer to Rose not answered)
+- Call to Kes's test contact started 11:59:48 AM Central from the number ending 4947 (shared agent; started by Kes from the GHL workflow, so Cora holds no handoff or record). Read-only: voice call log, actions, appointment, free slots, conversation.
+- Booking: `APPOINTMENT_BOOKING` ran 12:02:15; appointment confirmed on Balakrishna's calendar, Fri 12-04 4:30-5:00 AM Central; that slot is no longer free. The agent picked the first slot when told "any time" and did not say the time zone. No follow-up with Rose was booked.
+- Transfer: `CALL_TRANSFER` `admissions_transfer_roselen` ran 12:02:39 to Rose's number (the one on Rose's own contact record). Agent part 162 s, conversation call 232 s. `agentTransferOccurred` false (meaning for a human transfer not proven). Nothing follows in the transcript: no callback was offered. GHL's summary wrongly says the transfer happened.
+- C7 data: GHL lists actions in `executedCallActions` (actionType APPOINTMENT_BOOKING / CALL_TRANSFER, actionName, executedAt); no success or failure field was seen on the action.
+- Other: the agent never asked "Am I speaking with Kes?", took "Yes, I'm interested" as confirmation, then read the full email and phone aloud. The reference code was not read. The do-not-call detector bug is still unfixed; this transcript has the same opening line.
+- Second number (manual call 2): shared agent call at 11:25:02 AM lasted 2 s; a different agent has a 21 s call from that contact at 11:25:44.
+- CORRECTION (Kes, 2026-12-03): Rose confirmed receiving the transfer; Rose was on another call and did not pick up. The transfer number is therefore a working line. Transfer handling is set aside for now at Kes's direction.
+
+## 2026-12-03 - Do-not-call fix for shared agent calls built on `fix/shared-agent-optout-lead-words` (not committed, not deployed)
+- Kes: build it for calls placed through GHL only, no change on the Synthflow side (the name-question greeting change was set aside by Kes).
+- `detect_intent(lead_words_only=True)` for calls tagged `dialer = shared_voice_agent` (new `lead_words`, continuation lines follow the speaker); `run_call_analysis` passes the flag; default unchanged for Synthflow.
+- Tests: `tests/unit/test_shared_agent_optout.py` (22 pass); four deliberate bugs caught (flag not passed, detector ignores it, wrapped lines dropped, applied to every call). Replay of today's real shared agent calls: old rule do_not_call on 3, new rule 0. Full unit suite 3080 passed, 117 skipped, 7 failed (the same 7 as without this work). No new lint findings.
+- Not verified: the AI analysis (full transcript) on these calls; live behaviour until deployed. The held result reader for the second manual call is still cancelled.
+
+## 2026-12-03 - HANDOFF: where spec 57 (GHL shared voice agent) stands, midday Central
+
+**Live (deployed, production `feat/ghl-call-conversation-sync`, pushed at a7b8c32)**
+- Spec 57 C1 to C6 deployed 2026-12-02 about 11:25 PM Central. `new_lead_dialer` = `synthflow` (nothing saved), test list empty, `GHL_SHARED_VOICE_AGENT_ID` set on the server. Synthflow Cold Lead calls confirmed normal this morning.
+- LIVE BUG until the fix below is deployed: a shared agent call read back into Cora is labelled do-not-call because of the agent's own opening line. Do not switch the dialer to the shared agent, and do not re-schedule the held reader, before deploying.
+
+**Built, NOT committed, NOT deployed (branch `fix/shared-agent-optout-lead-words`, cut from the production branch)**
+- Changed: `app/core/intent_detection.py`, `app/worker/jobs/ai_jobs.py`, `directives/spec/57_...md`, `PROGRESS.md`; new `tests/unit/test_shared_agent_optout.py`. Full suite 3080 passed, 117 skipped, 7 known failures. No schema change. Waiting for Kes's "commit and deploy".
+- After deploy: re-schedule the cancelled reader for the second manual call (dial job de5c854b-912d-4b24-b51c-8a483392832f, audit `result_reader_held`) and confirm no contact was marked do-not-call.
+
+**Manual test calls today**
+- 11:16 AM Central, Kes's contact: agent heard "This is Gus" and ended. 11:25 AM, second number: shared agent call 2 s, then a different agent 21 s. 11:27 AM, Kes's contact: voicemail/phone menu, 36 s.
+- 11:59 AM, started by Kes from the GHL workflow: booking confirmed (Balakrishna, Fri 12-04 4:30 AM Central); transfer to Rose reached Rose, who was on another call; no callback offered; the agent never asked "Am I speaking with ...?" and read the full email and phone aloud.
+- Cora's do-not-call mark on Kes's own test record and the attempt cap were not changed; Kes's record status is now `closed`.
+
+**Decisions waiting on Kes**
+1. "commit and deploy" the do-not-call fix (recommended first).
+2. C7 design (recommended): for every transfer attempt on a shared agent call, Cora creates a task for that staff member ("if you did not speak, call back now"); no AI redial. GHL showed no reliable answered/unanswered flag.
+3. Script additions (wording needs approval): say before transferring that the team will call back if they cannot pick up; say "Central time" when offering slots; confirm only the last four digits of the phone and do not read the email aloud.
+
+**Kes set aside:** the "Am I speaking with {{contact.first_name}}?" greeting change; transfer handling until the C7 decision.
+
+**Other open items (not started):** C7 booking/transfer results into Cora; C8 staged rollout (Ali to say whether the approval-hold and content-check requirement applies); voicemail/phone-menu detection for shared agent calls (the 11:27 menu was not recognised); older on-shift note reads `ipbc_assistants` while Settings saves `ipbc_payment_assistants`; release spacing of held jobs after a long pause; the production server's webhook secret appears on three lines with one value; a parked item has a calendar reminder on 2026-12-17.
