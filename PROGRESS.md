@@ -3570,3 +3570,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 ## 2026-12-03 - Cold Lead GHL switch: approved for commit and deploy
 - Kes checked the local page (screenshot: both campaign cards render, both on Synthflow, empty test lists) and said "commit and deploy" after being asked to do so once happy with the Cold Lead wording. Click-through of save/switch buttons not reported.
 - Tests: 3202 passed, 117 skipped, 7 known earlier failures; frontend type check clean.
+
+## 2026-12-03 - Cold Lead GHL switch DEPLOYED (merge da15f71)
+- Deployed about 4:05 PM CT. Backup first: /root/backups/pre-cold-switch-20261203-2202.sql.gz (243M, gzip test ok).
+- Live checks about 4:26 PM CT: all services up, api and dashboard-api health 200, public health 200, system-controls page 200; no failed jobs, exceptions or overdue jobs in 30 min; 0 error lines since restart; 4 outbound call jobs completed in 20 min; 0 shared-agent handoffs.
+- Live settings: both dialers synthflow, both GHL test lists empty, shadow off, GHL writes on, nothing paused. Cold wording cold-v1 and New Lead c5-v1 load in the worker.
+- Not verified: the production page viewed in a browser; any real Cold Lead call through GHL.
+- Next: test call to a listed test contact (after about noon CT 2026-12-04, tell Rose first); phone-number match for the one-call-per-day cap before real leads.
