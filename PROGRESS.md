@@ -3577,3 +3577,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Live settings: both dialers synthflow, both GHL test lists empty, shadow off, GHL writes on, nothing paused. Cold wording cold-v1 and New Lead c5-v1 load in the worker.
 - Not verified: the production page viewed in a browser; any real Cold Lead call through GHL.
 - Next: test call to a listed test contact (after about noon CT 2026-12-04, tell Rose first); phone-number match for the one-call-per-day cap before real leads.
+
+## 2026-12-03 - Cold Lead to GHL without a test list (branch feat/cold-lead-ghl-all)
+- Kes: "No test list. Go to production with cold leads via GHL." An empty Cold Lead list now means every Cold Lead (a non-empty list still limits it). New Lead unchanged. The Cold card's wording says so.
+- Production already has `cold_lead_dialer` = shared_voice_agent with an empty list, so DEPLOYING THIS STARTS GHL calling for all Cold Leads. Rollback: set the Cold Lead card to Synthflow.
+- Tests: 3203 passed, 117 skipped, 7 known earlier failures; frontend type check clean.
+- Kes confirmed deploy in writing about 6 PM CT, accepting that these are untested calls to real leads and that the open approval-hold / content-check item (spec/57 C8) is not closed. Result in the next note.

@@ -167,3 +167,5 @@ Kes: calls are needed for the Cold Lead campaign, and each campaign must be swit
 - A cold lead who re-engages and is moved to the New Lead campaign then follows the New Lead switch.
 
 Acceptance: with the Cold Lead switch on GHL and one number on its list, only that cold lead is handed to GHL, with the cold wording; New Lead is unaffected, and the reverse. Tests: `tests/unit/test_cold_lead_shared_agent.py`.
+
+**Change 2026-12-03 evening (Kes: "No test list. Go to production with cold leads via GHL"):** `COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = True`. With the Cold Lead switch on GHL and an empty list, every Cold Lead goes to the shared agent; a non-empty list limits it to those leads. This replaces the "empty means nobody" line above for Cold Lead only. New Lead is unchanged. Rollback: set the Cold Lead switch to Synthflow (no deploy needed). Not verified before release: any Cold Lead call through GHL; voicemail handling at volume; phone-number match for the one-call-per-day cap.

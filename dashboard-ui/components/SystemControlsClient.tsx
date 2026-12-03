@@ -378,6 +378,7 @@ export default function SystemControlsClient() {
         { campaign: "Cold Lead", other: "New Lead", dialerKey: "cold_lead_dialer", listKey: "cold_lead_shared_agent_allowlist" },
       ] as const).map(({ campaign, other, dialerKey, listKey }) => {
         const allowlistDraft = allowlistDrafts[listKey] ?? null;
+        const emptyMeansEveryone = campaign === "Cold Lead";      // New Lead: an empty list sends nobody
         const setAllowlistDraft = (value: string | null) => setAllowlistDrafts(d => ({ ...d, [listKey]: value }));
         return (
           <Section key={dialerKey} title={`${campaign} calls: GHL or Synthflow`} icon="☎️">
@@ -385,7 +386,9 @@ export default function SystemControlsClient() {
               <p style={{ margin: 0, fontSize: "0.875rem", color: "#475569", lineHeight: 1.55 }}>
                 Chooses who places <strong>{campaign}</strong> outbound calls. <strong>Synthflow</strong> is today&apos;s dialer.{" "}
                 <strong>Off</strong> holds {campaign} calls: nothing is dropped, and held calls go out when you switch back.{" "}
-                <strong>GHL shared voice agent</strong> places the call through GHL, but only for the leads on this card&apos;s test list; every other {campaign} stays on Synthflow. With an empty list nobody goes to the shared agent yet.{" "}
+                <strong>GHL shared voice agent</strong> places the call through GHL, {emptyMeansEveryone
+              ? <>for <strong>every {campaign}</strong>. If you enter a list below, only those leads go to GHL and the rest stay on Synthflow.</>
+              : <>but only for the leads on this card&apos;s test list; every other {campaign} stays on Synthflow. With an empty list nobody goes to the shared agent yet.</>}{" "}
                 <strong>{other}</strong> has its own switch, and <strong>Inbound</strong> is not affected.
               </p>
               <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
@@ -393,7 +396,9 @@ export default function SystemControlsClient() {
                   { value: "synthflow", label: "Synthflow", danger: false,
                     body: `${campaign} calls will be placed by Synthflow, as today. Calls held while the dialer was off will go out.` },
                   { value: "shared_voice_agent", label: "GHL shared voice agent", danger: true,
-                    body: `${campaign} calls for the leads on the ${campaign} test list will be placed through GHL by the shared voice agent: Cora writes the call fields and a GHL workflow starts the call. Every other ${campaign} stays on Synthflow. With an empty test list nobody is sent to the shared agent.` },
+                    body: emptyMeansEveryone
+                      ? `EVERY ${campaign} call will be placed through GHL by the shared voice agent, to real leads (only the listed leads if a list is saved). GHL places calls 10 AM to 8 PM Central, one per person per day.`
+                      : `${campaign} calls for the leads on the ${campaign} test list will be placed through GHL by the shared voice agent: Cora writes the call fields and a GHL workflow starts the call. Every other ${campaign} stays on Synthflow. With an empty test list nobody is sent to the shared agent.` },
                   { value: "off", label: "Off", danger: true,
                     body: `No ${campaign} call will be placed by any dialer. ${campaign} calls are held, not dropped, and go out when you switch back. ${other} and Inbound continue unaffected.` },
                 ] as const).map(opt => {
@@ -423,20 +428,24 @@ export default function SystemControlsClient() {
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
                 <label style={{ fontSize: "0.8rem", fontWeight: 600, color: "#374151" }}>
-                  {campaign} GHL test list (contact ids or phone numbers, separated by commas)
+                  {emptyMeansEveryone
+                    ? `Limit ${campaign} GHL calls to these leads only (optional; contact ids or phone numbers, separated by commas)`
+                    : `${campaign} GHL test list (contact ids or phone numbers, separated by commas)`}
                 </label>
                 <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
                   <input
                     value={allowlistDraft ?? flags[listKey] ?? ""}
                     onChange={e => setAllowlistDraft(e.target.value)}
-                    placeholder="empty = nobody"
+                    placeholder={emptyMeansEveryone ? `empty = every ${campaign}` : "empty = nobody"}
                     style={{ flex: "1 1 22rem", padding: "0.45rem 0.65rem", border: "1px solid #d1d5db", borderRadius: 6, fontSize: "0.875rem" }}
                   />
                   <button
                     disabled={allowlistDraft === null || phase === "saving"}
                     onClick={() => openDialog({
                       title: `Save the ${campaign} GHL test list`,
-                      body: "Only the leads on this list can be sent to the shared voice agent while the dialer is set to it. Saving an empty list sends nobody.",
+                      body: emptyMeansEveryone
+                        ? `Only the leads on this list will go to the shared voice agent. Saving an empty list sends EVERY ${campaign} to it while the dialer is set to GHL.`
+                        : "Only the leads on this list can be sent to the shared voice agent while the dialer is set to it. Saving an empty list sends nobody.",
                       danger: false,
                       action: async () => {
                         await runUpdate({ [listKey]: (allowlistDraft ?? "").trim() }, reason);

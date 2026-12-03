@@ -41,7 +41,6 @@ def test_cold_lead_goes_to_ghl_only_with_its_own_switch_and_list(campaign):
 
 @pytest.mark.parametrize("flags", [
     _both(new="shared_voice_agent", new_list=PHONE),                       # New Lead's switch and list do nothing here
-    _both(new="shared_voice_agent", new_list=PHONE, cold="shared_voice_agent"),      # empty cold list = nobody
     _both(cold="shared_voice_agent", cold_list=OTHER),                     # not on the cold list
     _both(cold="synthflow", cold_list=PHONE),
 ])
@@ -55,8 +54,24 @@ def test_the_cold_switch_does_not_move_new_lead_or_inbound():
         assert nld.dialer_for(flags, campaign, PHONE) == nld.SYNTHFLOW
 
 
-def test_an_empty_cold_list_means_nobody():
-    assert nld.COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE is False
+def test_an_empty_cold_list_means_every_cold_lead_but_new_lead_still_means_nobody():
+    flags = _both(new="shared_voice_agent", cold="shared_voice_agent")
+    assert nld.dialer_for(flags, "Cold Lead", PHONE) == nld.SHARED_VOICE_AGENT
+    assert nld.dialer_for(flags, "Cold Lead", OTHER) == nld.SHARED_VOICE_AGENT
+    assert nld.dialer_for(flags, "New Lead", PHONE) == nld.SYNTHFLOW
+    assert nld.dialer_for(flags, "Inbound", PHONE) == nld.SYNTHFLOW
+
+
+def test_with_an_empty_cold_list_the_dial_step_hands_a_cold_lead_to_ghl():
+    m = _run(_job(campaign="Cold Lead"), _both(cold="shared_voice_agent"))
+    m.handoff.assert_called_once()
+    m.synthflow.assert_not_called()
+
+
+def test_shadow_mode_still_stops_an_all_cold_leads_handoff():
+    m = _run(_job(campaign="Cold Lead"), _both(cold="shared_voice_agent", shadow=True))
+    m.handoff.assert_not_called()
+    m.synthflow.assert_not_called()
 
 
 def test_flags_without_the_cold_settings_mean_synthflow():
