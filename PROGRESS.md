@@ -3547,3 +3547,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Kes confirmed the GHL call cap: one call per person per day. Live since C4 as a rolling 24 h per GHL contact. Open item (not built): also match by phone number, for a person with two contact records; recommended before real leads use the shared agent.
 - To be done in this step: commit, merge into `feat/ghl-call-conversation-sync`, push, deploy. No database change; New Lead dialer stays on Synthflow. Results in the next note.
 
+## 2026-12-03 - C7 and the staff email DEPLOYED (about 1:35 PM Central)
+- Commit 2a8b019, merge aff82f1 on `feat/ghl-call-conversation-sync`, pushed. Database backed up first (243 MB, integrity checked). No database change.
+- Live checks about 40 minutes after the restart: all services up; api health 200 (also on the public address) and dashboard API health 200; frontend 200 from inside its container; new notice job registered on the callbacks queue; New Lead dialer still `synthflow`; shadow off, GHL writes on, not paused; SMTP enabled with a sender; call task creation on; 0 open exceptions, 0 failed jobs in 15 min, 0 overdue jobs, 0 error lines since the rebuild; 31 jobs completed in 5 min and 20 calls recorded in 30 min.
+- Not verified live: any shared agent call through C7, a real task, staff email or reminder; the dashboard pages in a browser.
+- Next: a test call that books and transfers, after about noon Central on 2026-12-04 (one call per person per 24 h); tell Rose first. Open: phone-number match for the one-call cap; task descriptions not sent to GHL; voicemail / call-screener detection; script wording; C8.
+
