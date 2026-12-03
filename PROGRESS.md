@@ -3471,3 +3471,6 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - NOT verified: a Synthflow New Lead or Cold Lead call placed after this deploy (it was outside calling hours; check in the morning); the 30-minute soak in the plan; the new cards viewed in a browser; anything on the shared agent path with real calls (approval B not given).
 - Noted, not changed: the server `.env` holds `CORA_INBOUND_WEBHOOK_SECRET` on three lines with the same value; the release plan's test command now takes the last one.
 - Next: morning check of Synthflow calls; then approval B (one test call to Kes's own contact), after Kes confirms the agent prompt allows asking for email.
+
+## 2026-12-03 - Morning check after the spec 57 deploy (read-only, 11:05 AM Central)
+- Since the deploy: 8 outbound calls recorded, all Cold Lead through Synthflow (2 completed, 6 hangup_on_voicemail); 13 dial jobs completed; no failed jobs; no open exceptions; no ERROR / Traceback / CRITICAL lines in the last 8 hours; no handoff rows; no dialer setting saved (reads `synthflow`). This closes the "next real Synthflow call" check for Cold Lead. No New Lead call and no inbound call had been recorded yet.
