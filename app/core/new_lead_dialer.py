@@ -3,7 +3,8 @@ Outbound dialer switches for New Lead and Cold Lead (spec/57).
 
 Each campaign has its own switch and its own test list, so GHL can be turned on or off for one without touching the
 other (Kes, 2026-12-03): `new_lead_dialer` / `new_lead_shared_agent_allowlist` and `cold_lead_dialer` /
-`cold_lead_shared_agent_allowlist`. The values and rules below are the same for both. Inbound ignores all of it.
+`cold_lead_shared_agent_allowlist`. The values below are the same for both; they differ only in what an empty list means (Cold Lead: everyone). Inbound
+ignores all of it.
 
 New Lead dialer switch (chunks C1 and C3).
 
@@ -37,7 +38,9 @@ DEFAULT_DIALER = SYNTHFLOW
 # spec/57 section 6: stays False until the real-call verification (C8) is done and Kes says go. With False, an empty
 # allowlist sends nobody to the shared agent; flipping it to True makes an empty list mean "every New Lead".
 ALLOWLIST_EMPTY_MEANS_EVERYONE = False
-COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = False      # Cold Lead has its own go-live decision
+# Cold Lead went to production without a test list (Kes, 2026-12-03): an empty Cold Lead list means every Cold Lead.
+# A non-empty list still limits the shared agent to the leads on it.
+COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = True
 
 NEW_LEAD, COLD_LEAD = "new lead", "cold lead"
 
