@@ -71,6 +71,15 @@ def _resolve_lead_state(session, contact_id: str | None, call_event):
     ).first()
 
 
+def _is_shared_voice_call(call_event) -> bool:
+    """True for a call placed by the GHL shared voice agent (spec/57): its payload is tagged by the after-call reader.
+    Those calls are judged on the lead's words only; Synthflow calls are judged as before."""
+    from app.core.shared_voice_result import DIALER
+
+    payload = getattr(call_event, "raw_payload_json", None)
+    return isinstance(payload, dict) and payload.get("dialer") == DIALER
+
+
 def run_call_analysis(job_id: str) -> None:
     """
     AI analysis job for a completed call.
@@ -201,6 +210,7 @@ def run_call_analysis(job_id: str) -> None:
                     transcript,
                     executed_actions=ea,
                     duration_seconds=dur,
+                    lead_words_only=_is_shared_voice_call(call_event),
                 )
 
                 if intent_result is not None and intent_result.get("intent") == "carrier_message" and call_event is not None:
