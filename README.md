@@ -607,6 +607,8 @@ docker compose logs pgbouncer     # verify "listening on 0.0.0.0:5432"
 docker compose ps                 # all services should be healthy/running
 ```
 
+Library versions are locked in `constraints.txt` (the image installs with `-c constraints.txt`). To upgrade one, change it there on a branch, build, run the tests and check `/health` before deploying. After any deploy, check `/health`, not only that containers are up.
+
 ### Open firewall ports (Hetzner Cloud Console)
 
 In Hetzner Cloud Console → your server → Firewalls, add inbound TCP rules for:

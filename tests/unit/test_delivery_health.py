@@ -583,3 +583,48 @@ def test_a_real_weekday_outage_still_counts_as_call_silence():
     h = ch.active_day_hours(last, now, {0, 1, 2, 3, 4}, "America/Chicago")
     assert h > 58
     assert ch.evaluate(_stats(last_delivered_at=last), now, TH, 100, silent_hours=h + 3).level == ch.RED
+
+
+# ── one bad row must never cost the replies of a whole pass (2026-12-04) ─────
+
+def test_every_audit_kind_fits_the_column():
+    import re
+    from pathlib import Path
+
+    from app.services import delivery_sync
+
+    kinds = set(re.findall(r'kind="([a-z_]+)"', Path(delivery_sync.__file__).read_text(encoding="utf-8"))) | {delivery_sync.INTERNAL_KIND}
+    assert kinds and all(len(k) <= 12 for k in kinds), kinds           # channel_events.kind is varchar(12)
+
+
+@db
+@pytest.mark.parametrize("swallowed", [False, True])
+def test_a_failing_conversation_does_not_undo_the_others(session, settings, swallowed):
+    from sqlalchemy import text
+
+    from app.services import delivery_sync
+
+    t = NOW - timedelta(minutes=20)
+    ghl = FakeGHL([_conv("c1", "good1", t), _conv("c2", "bad", t - timedelta(minutes=1)), _conv("c3", "good2", t - timedelta(minutes=2))],
+                  {c: [_msg("m-" + c, "TYPE_SMS", "inbound", "delivered", t, contact=who, body="hello there")]
+                   for c, who in (("c1", "good1"), ("c2", "bad"), ("c3", "good2"))})
+    real = delivery_sync._flag_opt_out_answers
+
+    def boom(s, st, conv, msgs, now):
+        if conv["id"] != "c2":
+            return real(s, st, conv, msgs, now)
+        if not swallowed:
+            s.execute(text("SELECT * FROM no_such_table"))
+        try:                                         # an audit insert that is refused and logged, as in production
+            delivery_sync._upsert_event(s, kind="far_too_long_for_the_column", channel="sms", contact_id="bad", external_id="x",
+                                        status_raw=None, outcome=None, error=None, event_at=now, now=now)
+        except Exception:
+            pass
+
+    with patch.object(delivery_sync, "_flag_opt_out_answers", boom):
+        r = _sync(session, settings, ghl)
+    stored = {x for (x,) in session.execute(text("SELECT external_id FROM inbound_messages"))}
+    assert {"m-c1", "m-c3"} <= stored and ("m-c2" in stored) is swallowed
+    assert (r["errors"] > 0) is (not swallowed)
+    mark = delivery_sync._parse_ts(delivery_sync._state(session)["watermark"])
+    assert (mark <= NOW - timedelta(hours=delivery_sync.ERROR_RETRY_HOURS)) is (not swallowed)

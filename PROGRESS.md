@@ -3640,3 +3640,14 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Not covered: the lead from the misread call is closed with GHL AI Campaign=No but has no "not interested" record, so the cool-off does not hold a GHL re-send for that one lead.
 - No live reply or new campaign entry has been observed going through the new code.
 - Open: lock dependency versions.
+
+## 2026-12-04 - Reply reading repaired and library versions locked (branch fix/reply-sync-and-version-lock; NOT committed, NOT deployed)
+- Cause: staff-recipient emails were saved under a 16-character kind into a 12-character column; the refused insert aborted the whole pass (spec/35 correction). In database logs since at least 11-20.
+- Read-only search of the last 72 h in GHL: 27 inbound texts/emails, 1 never stored: a "Stop" text at 12:40 PM CT 12-04. GHL already has permanent SMS do-not-disturb on that contact; no jobs queued. Older than 72 h not checked.
+- Kes "go": recorded "not interested" on the misread 7:29 call (1 row, audit entry); the cool-off now holds that lead.
+- Version lock: constraints.txt (55 pins from the healthy production image); Dockerfile installs with it; local image build imports the services and serves a request.
+- Tests: 244 passed on a temporary database across reply, audit, opt-out and cool-off files; 1 content-flag alert test fails there both with and without this change (not investigated).
+- Local test (Kes: "test here"): fake GHL replay of a staff email then a "Not interested" text. Live code: 4 errors, text not stored, lead active, call queued. With the fix: 0 errors, text stored, lead closed, call cancelled. Locked image: api and dashboard-api /health 200 on a temporary database. Reply, audit, opt-out, cool-off and screener tests: 325 passed, 1 known failure (content-flag alert, fails without the change too). Temporary containers removed.
+
+## 2026-12-04 - Approved for deploy: reply-reading fix and version lock
+- Kes: "deploy". Pre-deploy: the two reply/audit test files as quoted gave 131 passed, 14 skipped (database cases); full suite 3242 passed, 133 skipped, 7 known earlier failures; local replay and locked-image health checks passed (above). One content-alert database test fails with and without the change.

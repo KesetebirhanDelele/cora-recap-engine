@@ -116,3 +116,12 @@ Still not covered: claims worded without any listed word (for example "we will h
 **Daily digest of cleared messages (`app/core/audit_digest.py`, `app/services/audit_digest.py`):** from 8 AM Central, one email for the previous Central day listing every `content_ok` row checked that day (text, matched words, both reads, reason) to `alert_email_to` plus `ali@colaberry.com` (override `app_config audit_digest_to`; off with `audit_digest_enabled=false`). A quiet day sends a short "nothing cleared" note so a silent job is visible. Capped at 60 listed. One email per day (ledger row `audit_digest:<date>`), claim-first, a failed send is retried each cycle up to 5 times, then Kes gets a dashboard exception and an email. `content_ok` rows now keep up to 700 characters of the text (was 160) so a person can judge them.
 
 **Watch (Ali's condition):** the replay covered Cora's own sent messages for one quiet week, not staff or GHL sends. It shows the list will not flood the digest, not that it catches everything. Compare real digest volume with the projected ~2 a week for the first two weeks and tell Ali. Tests: `tests/unit/test_audit_widened_terms.py`, `tests/unit/test_audit_digest.py`, `tests/unit/test_meaning_check.py`.
+
+## Correction 2026-12-04: one refused row must never cost a pass
+
+Found live: staff-recipient emails were recorded under the 16-character kind `content_internal`, but
+`channel_events.kind` is 12. The refused insert aborted the database transaction, so every reply, delivery status and
+opt-out recorded in that pass was lost, and the watermark moved on.
+
+Rules: the kind is `content_int`; every audit insert runs in a savepoint; each conversation is committed on its own; after
+a pass with errors the watermark is held back up to 3 hours so the failed conversations are read again.

@@ -31,6 +31,8 @@ SYNC_KEY = "delivery_sync"
 RUN_BUDGET_SECONDS = 24.0
 MAX_CONVERSATIONS_PER_RUN = 80
 PAGE = 30
+ERROR_RETRY_HOURS = 3           # after a pass with errors, how far back the next passes keep looking
+INTERNAL_KIND = "content_int"   # channel_events.kind is varchar(12): the earlier 16-character name broke every pass
 CLEARED_TEXT_CHARS = 700     # how much of a cleared message is kept for the daily digest (content_ok rows)
 _monotonic = time.monotonic
 
@@ -103,9 +105,11 @@ def _parse_ts(v: Any) -> datetime | None:
 def _upsert_event(session: Session, *, kind: str, channel: str, contact_id: str, external_id: str,
                   status_raw: str | None, outcome: str | None, error: str | None, event_at: datetime,
                   now: datetime, source: str = "ghl_sync", detail: dict | None = None) -> bool:
-    """Insert or refresh by (kind, channel, external_id). True when a row was inserted/changed."""
-    res = session.execute(
-        text("""
+    """Insert or refresh by (kind, channel, external_id). True when a row was inserted/changed.
+    Runs in a savepoint: a row the database refuses must not abort the conversation's other writes."""
+    with session.begin_nested():
+        res = session.execute(
+            text("""
             INSERT INTO channel_events
                 (id, kind, channel, contact_id, external_id, status_raw, outcome, error, source, event_at, checked_at, detail)
             VALUES (:id, :k, :ch, :c, :x, :sr, :o, :e, :src, :at, :now, CAST(:d AS jsonb))
@@ -275,7 +279,7 @@ def _flag_content(session: Session, settings: Any, m: dict, channel: str, cid: s
     """Record outbound text / email that names a retired course or makes an employment claim (content audit). Never raises.
 
     An EMAIL whose recipient (the conversation's contact) is on our own staff domains (`audit_internal_email_domains`, default
-    colaberry.com,trillionsquare.com; empty disables) is still scanned but recorded as channel_events kind 'content_internal' and never
+    colaberry.com,trillionsquare.com; empty disables) is still scanned but recorded as channel_events kind 'content_int' and never
     alerted (Ali 2026-10-15): GHL's own system mail such as the AI Receptionist's "AI Call Recap" quotes what a caller said and
     went to 6 staff addresses at once, and the record lets a person see staff tests. An employment / placement claim is flagged
     for every recipient, staff included. The recipient is where GHL really delivered it, not a label in the text; an unreadable
@@ -321,7 +325,7 @@ def _flag_content(session: Session, settings: Any, m: dict, channel: str, cid: s
                 ca.parse_internal_domains(cfg("audit_internal_email_domains", None))):
             if not any(ca.is_employment_term(h) for h in hits):
                 # scanned and recorded as internal, never alerted (Ali 2026-10-15); an employment claim falls through and is flagged
-                _upsert_event(session, kind="content_internal", channel=channel, contact_id=cid, external_id=m["id"],
+                _upsert_event(session, kind=INTERNAL_KIND, channel=channel, contact_id=cid, external_id=m["id"],
                               status_raw=None, outcome=None, error=None, event_at=at, now=now,
                               source=str(m.get("source") or "?")[:30],
                               detail={"terms": hits, "snippet": (body or "")[:160]})
@@ -430,7 +434,9 @@ def _walk(session: Session, ghl: Any, settings: Any, *, start_after: int | None,
             try:
                 _process_conversation(session, conv, by_conv.get(conv["id"], []), email_status, final_emails, cutoff,
                                       now, stats, settings, llm_budget)
+                session.commit()      # each conversation is durable: one failure never undoes the others (2026-12-04)
             except Exception as exc:
+                session.rollback()
                 stats["errors"] += 1
                 logger.warning("delivery_sync: conversation failed: %s", exc)
             handled += 1
@@ -492,6 +498,9 @@ def sync(session: Session, settings: Any, now: datetime | None = None, force: bo
         stats["forward_complete"] = done_fwd
         if done_fwd:                    # everything newer than the cutoff was handled
             new_watermark = pass_started - timedelta(minutes=1)
+            if stats["errors"]:        # look at the failed conversations again, but never fall more than a few hours behind
+                floor = now - timedelta(hours=ERROR_RETRY_HOURS)
+                new_watermark = max(watermark or floor, floor)
             state["fwd_resume"] = None
         else:
             state["fwd_resume"] = {"cursor": f_cursor, "cutoff": f_cutoff.isoformat(), "started": pass_started.isoformat()}
