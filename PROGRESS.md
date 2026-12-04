@@ -3704,3 +3704,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Read-only dry run on live data (old image, new rule): would record exactly 11 failed, 8 busy, 7 no-answer; 8 left waiting (4 with no call in GHL, the rest recent). Oldest unread handoff 12-03 7:05 PM CT, inside the 36-hour window, so the deploy picks all of them up on their next look.
 - Basecamp correction posted for Ali (comment 10578054584).
 - Open: 4 handoffs with no call at all in the GHL conversation (GHL not yet dialed, or workflow did not fire).
+
+## 2026-12-04 - DEPLOYED: unanswered GHL calls read from the conversation (4c2a93b, about 5:47 PM CT)
+- Backup first: /root/backups/pre-unanswered-20261204-2345.sql.gz (244M, gzip test ok). New image checked before the switch: the new rule and the reader's conversation input present.
+- Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks in the first 10 minutes.
+- Right after the switch: 0 calls recorded from conversations, 32 handoffs waiting (expected: each waiting handoff is read again on its own schedule, up to an hour apart). Confirmation of the 26 being recorded follows in the next note or hourly report.
