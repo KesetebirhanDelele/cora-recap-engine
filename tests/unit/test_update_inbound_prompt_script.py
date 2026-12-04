@@ -125,9 +125,15 @@ def test_build_prompt_starts_at_the_first_section_and_has_the_failed_transfer_ru
 
 
 def test_the_inbound_doc_never_reintroduces_the_banned_word_in_prose():
-    """The live inbound agent says "at no cost"; the doc must not push "free" (outside the /start-free link) back into it."""
+    """The doc must not push "free" (outside the /start-free link and the wording rule itself) back into the inbound agent."""
     import re
-    prose = re.sub(r"(?i)training\.colaberry\.com/start-free", "", M.build_prompt()).replace("feel free", "")
+
+    from app.core.offer import FREE_WORD_RULE
+
+    prompt = M.build_prompt()
+    assert FREE_WORD_RULE in prompt                       # Kes, 2026-12-04: the rule is stated in every prompt
+    prose = prompt.replace(FREE_WORD_RULE, "").replace('Wording rule - never say "free"', "")
+    prose = re.sub(r"(?i)training\.colaberry\.com/start-free", "", prose).replace("feel free", "")
     assert not re.search(r"(?i)\bfree\b", prose)
 
 

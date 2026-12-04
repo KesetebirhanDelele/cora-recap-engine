@@ -23,6 +23,7 @@ Context variables injected at generation time:
 Student success stories are NOT used: every story in the library is an alumnus of the retired Data Analytics
 program (spec/37). Add Accelerator stories before re-introducing them.
 """
+from app.core.offer import FREE_WORD_RULE
 from app.prompts.registry import register
 
 _FAMILY = "vm_followup_generator"
@@ -58,6 +59,7 @@ Output ONLY a valid JSON object with exactly these keys - no text outside JSON:
   "email_text":    "string (plain-text version, 130-190 words)"
 }}
 """
+_SYSTEM = _SYSTEM.replace("Hard rules:\n", "Hard rules:\n- " + FREE_WORD_RULE + "\n", 1)   # Kes, 2026-12-04
 
 _CONTEXT = """\
 Context:

@@ -125,7 +125,7 @@ def test_the_file_has_exactly_the_four_sections_and_the_two_placeholders_where_e
 
 def test_the_built_fields_are_complete_filled_and_short_enough():
     c = built()
-    assert c.version == "c5-v2" and c.organization == "Colaberry"
+    assert c.version == "c5-v3" and c.organization == "Colaberry"
     assert c.purpose == "follow up on your recent interest in Colaberry's Forward Deployed AI Engineer Accelerator"
     for value in (c.organization, c.purpose, c.script, c.facts):
         assert value and "{{" not in value and len(value) <= content.MAX_FIELD_CHARS
@@ -234,9 +234,10 @@ def test_call_wording_never_says_free_except_inside_the_web_address(campaign):
     """Kes, 2026-12-04: "free" is a banned word (TWC). It may appear only as part of training.colaberry.com/start-free."""
     import re
 
+    from app.core.offer import FREE_WORD_RULE
     from app.core.shared_voice_content import build_content
 
     c = build_content(campaign, "Staff on shift now: test line")
     for field in (c.organization, c.purpose, c.script, c.facts):
-        assert not re.search(r"(?i)\bfree\b", field.replace("training.colaberry.com/start-free", "")), field
+        assert not re.search(r"(?i)\bfree\b", field.replace(FREE_WORD_RULE, "").replace("training.colaberry.com/start-free", "")), field
     assert "training.colaberry.com/start-free" in c.script + c.facts

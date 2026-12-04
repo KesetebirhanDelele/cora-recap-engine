@@ -120,6 +120,7 @@ def test_no_prompt_names_a_retired_course_or_uses_stories(family, version):
     scrubbed = re.sub(r"- Offer the .*?\n- Do not use", "- Do not use", text, flags=re.S)
     # ...and the word "free" only inside the sentences that FORBID it (offer_facts and the email hard rule)
     scrubbed = re.sub(r"Never use the word ['\"]free['\"].*?(?:instead\.|accreditation\.)", "", scrubbed, flags=re.S)
+    scrubbed = scrubbed.replace(offer.FREE_WORD_RULE, "")         # the shared rule that forbids it (Kes, 2026-12-04)
     assert not offer.forbidden_hits(scrubbed, TERMS), (family, version)
     assert "Forward Deployed AI Engineer Accelerator" in text
     assert "video_transcripts" not in text and "story_link" not in text

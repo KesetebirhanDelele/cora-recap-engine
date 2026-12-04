@@ -688,6 +688,8 @@ def _transcript_snippet(transcripts: list[str], max_chars: int = 400) -> str:
 
 
 def _build_sms_prompt(context: ConversationContext) -> str:
+    from app.core import offer
+
     campaign = context.campaign_name or "our program"
     snippet = _transcript_snippet(context.transcripts)
     prior = (
@@ -709,12 +711,15 @@ def _build_sms_prompt(context: ConversationContext) -> str:
         "- Acknowledge anything the lead has already replied with\n"
         "- Do not mention specific program details unless from the transcript\n"
         "- Do not include a URL\n"
+        "- " + offer.FREE_WORD_RULE + "\n"
         "- End with an open question to invite a reply\n\n"
         'Respond with JSON: {"sms": "<message text>"}'
     )
 
 
 def _build_email_prompt(context: ConversationContext) -> str:
+    from app.core import offer
+
     campaign = context.campaign_name or "our program"
     snippet = _transcript_snippet(context.transcripts, max_chars=600)
     attempt_note = (
@@ -736,6 +741,7 @@ def _build_email_prompt(context: ConversationContext) -> str:
         "- Acknowledge anything the lead has already replied with\n"
         "- Do not include specific program details unless from the transcript\n"
         "- Do not include a URL\n"
+        "- " + offer.FREE_WORD_RULE + "\n"
         "- End with a soft call-to-action (reply or suggest a time)\n\n"
         'Respond with JSON: {"subject": "<subject>", "body": "<email body>"}'
     )

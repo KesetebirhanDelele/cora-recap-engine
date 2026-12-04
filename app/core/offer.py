@@ -42,6 +42,15 @@ DEFAULT_FORBIDDEN_TERMS = (
     "employment rate,placement rate,job placement,job guarantee,guaranteed job,hiring rate,employment outcome"
 )
 
+# The one wording rule against "free", put verbatim into EVERY prompt that writes or speaks to a lead (Kes, 2026-12-04:
+# "it should be clearly stated everywhere"). tests/unit/test_free_word_rule.py checks every prompt carries it.
+FREE_WORD_RULE = (
+    'Never say or write the word "free" (not "free plan", "for free", "start free", "free of charge", "feel free", '
+    '"freebie"), and do not use "complimentary", "no-cost" or "gratis" either. Colaberry is a licensed career school '
+    'and may not advertise anything as free. Say "$0 to start" or "no payment needed" instead. The only exception is '
+    'the web address training.colaberry.com/start-free, given exactly as written.'
+)
+
 # Wording that belongs in email, not in a missed-call notification SMS.
 MARKETING_SMS = re.compile(
     r"(?i)\b(open\s+house|rsvp|webinar|explainer|enroll\w*|enrol\w*|register\w*|sign\s*up|discount|limited\s+time|"

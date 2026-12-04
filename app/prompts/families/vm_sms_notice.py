@@ -12,6 +12,7 @@ time?" - never marketing. Marketing (the program, the Open House, dates, links, 
 Placeholders (user prompt): {lead_first_name} {sender_name} {brand_name} {offer_name} {reply_to_email}
 {unsubscribe_text} {prior_messages} {ghl_conversation_thread}.  System prompt: {brand_name} {offer_name}.
 """
+from app.core.offer import FREE_WORD_RULE
 from app.prompts.registry import register
 
 _FAMILY = "vm_sms_notice"
@@ -35,6 +36,7 @@ push, a success story, urgency or pressure, or any course other than the {offer_
 
 Output ONLY a JSON object: {{"sms_text": "..."}}
 """
+_SYSTEM = _SYSTEM.replace("Hard rules:\n", "Hard rules:\n- " + FREE_WORD_RULE + "\n", 1)   # Kes, 2026-12-04
 
 _COMMON = """\
 Context:

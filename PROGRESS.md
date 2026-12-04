@@ -3683,3 +3683,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch. First call handed to GHL after the switch (4:37 PM CT): its facts and steps fields in GHL hold 0 "free" outside the address, address kept.
 - Kes approved: the 5 verified ghl_content_flag alerts resolved (audit rows, operator kes). Five older acknowledged content alerts left as they were.
 - Watch: the agent may still say "free" on its own; those calls are still flagged (correctly).
+
+## 2026-12-04 - The "free" ban stated in every prompt (branch fix/ban-free-in-every-prompt; approved for deploy)
+- Kes: nothing told the agents not to say "free"; the ban must be stated everywhere, in any parameter or prompt, except the web address.
+- One sentence, offer.FREE_WORD_RULE, now verbatim in: GHL shared agent call steps (c5-v3, cold-v3), Synthflow cold, warm and inbound scripts (which no longer say "free" outside the address; "at no cost" became "$0"), GHL texting prompt, the SMS and email writers, and the vm_sms_notice, vm_followup_generator, vm_content_generator and student_summary_generator families. Judges and classifiers left out on purpose (they write nothing a lead sees).
+- tests/unit/test_free_word_rule.py (22 checks) fails if any prompt loses the rule. Full suite 3276 passed, 133 skipped, the 7 known earlier failures; ruff app unchanged at 56.
+- Kes reports the GHL agent's own prompt updated in GHL (not read by Cora). Synthflow inbound agent: push with execution/update_synthflow_inbound_prompt.py at deploy.

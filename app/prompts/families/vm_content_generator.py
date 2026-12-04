@@ -7,6 +7,7 @@ for email and SMS delivery — this app does NOT send directly.
 
 v1: initial production version.
 """
+from app.core.offer import FREE_WORD_RULE
 from app.prompts.registry import register
 
 _FAMILY = "vm_content_generator"
@@ -22,7 +23,8 @@ register(
         '- "email_html": HTML-formatted email body (professional, warm, brief; under 1200 characters total including all HTML tags)\n'
         '- "sms_text": brief SMS text (under 160 characters, no HTML)\n\n'
         "The content should be friendly and focused on reconnecting with the student. "
-        "Do not fabricate program details not provided in the context.\n\n"
+        "Do not fabricate program details not provided in the context.\n"
+        + FREE_WORD_RULE + "\n\n"
         "Return only valid JSON. Do not include text outside the JSON object."
     ),
     user_prompt_template=(
