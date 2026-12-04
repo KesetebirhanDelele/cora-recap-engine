@@ -9,15 +9,28 @@ the status below is a RULE on the transcript and the length. Those rules are UNV
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.core.intent_detection import human_text, is_voicemail_greeting
+from app.core.intent_detection import human_text, is_voicemail_greeting, lead_words
 from app.core.new_lead_dialer import is_cold_lead_campaign
 from app.core.shared_voice_actions import booked_executed_actions, parse_actions
 
-# A call with no spoken answer that lasted this long or less did not connect (no-answer).
-NO_ANSWER_MAX_SECONDS = 5
+# The agent hangs up when it detects voicemail, often before the greeting says anything Cora can read. So a call this
+# short in which the person's side never speaks counts as voicemail (Kes, 2026-12-03).
+SILENT_VOICEMAIL_MAX_SECONDS = 25
+
+# Recordings and call screeners heard on real shared agent calls (2026-12-03) that no person says: a network "please try
+# your call again later" message, a screener's "will try to connect you", and a greeting that only reads a number out.
+_MACHINE_MESSAGE = re.compile(r"please\s+try\s+your\s+call\b|try\s+your\s+call\s+again|will\s+try\s+to\s+connect\s+you", re.IGNORECASE)
+_NUMBER_READBACK = re.compile(r"\W*(?:for\W+)?(?:(?:\d|zero|oh|one|two|three|four|five|six|seven|eight|nine)\b\W*|\d){7,}", re.IGNORECASE)
+_MACHINE_MAX_CHARS = 120      # longer than this is a person talking, whatever words it contains
+# A phone's call screener talks for longer (real call, 2026-12-03: it asked, thanked, then said the person was not
+# available, while the agent kept answering it). Its wording is specific enough for the longer greeting limit.
+_CALL_SCREENER = re.compile(
+    r"if\s+this\s+person\s+is\s+available|this\s+person\s+is\s+not\s+available|leave\s+an\s+additional\s+message", re.IGNORECASE)
+_SCREENER_MAX_CHARS = 300
 
 # The call log is expected within minutes, but GHL holds a second call for a contact until the next day (22 to 25 hours
 # seen), so the reader waits this long before telling someone.
@@ -66,22 +79,33 @@ def find_call_log(logs: list[dict], *, since: datetime, taken_ids: set[str] | fr
     return best[1] if best else None
 
 
+def _is_machine_message(said: str) -> bool:
+    if is_voicemail_greeting(said):
+        return True
+    if len(said) <= _SCREENER_MAX_CHARS and _CALL_SCREENER.search(said):
+        return True
+    return len(said) <= _MACHINE_MAX_CHARS and bool(_MACHINE_MESSAGE.search(said) or _NUMBER_READBACK.fullmatch(said))
+
+
 def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple[str, str]:
     """(status, end_call_reason) in the vocabulary Cora's call processing already routes on.
 
-    voicemail  -> the person-side text is a voicemail greeting          -> voicemail tier path
-    no-answer  -> nothing said by a person and the call was very short  -> logged, no downstream processing
-    completed  -> everything else                                       -> call analysis
+    voicemail  -> what the "person" said is a voicemail greeting or another machine message, or a short call in which
+                  only the agent spoke (it hung up on voicemail)         -> voicemail tier path
+    no-answer  -> no transcript at all                                    -> logged, no downstream processing
+    completed  -> everything else, including any short reply from a person -> call analysis
     """
     text = (transcript or "").strip()
     dur = duration_seconds if isinstance(duration_seconds, int) else 0
     if not text:
         return "no-answer", ""
-    human = human_text(text)
-    if human is not None and is_voicemail_greeting(human):
+    if human_text(text) is None:          # no speaker labels: nothing to judge by
+        return "completed", ""
+    said = lead_words(text).strip()
+    if not said:
+        return ("voicemail", "voicemail") if dur <= SILENT_VOICEMAIL_MAX_SECONDS else ("completed", "")
+    if _is_machine_message(said):
         return "voicemail", "voicemail"
-    if human is not None and not human.strip() and dur <= NO_ANSWER_MAX_SECONDS:
-        return "no-answer", ""
     return "completed", ""
 
 

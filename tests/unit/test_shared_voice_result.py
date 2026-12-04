@@ -78,7 +78,28 @@ def test_find_call_log_tolerates_bad_rows_and_a_naive_since():
     (CONVERSATION, 42, ("completed", "")),
     ("", 0, ("no-answer", "")),
     (None, 30, ("no-answer", "")),
-    ("bot: Hi Kes, this is an AI assistant.", 4, ("no-answer", "")),          # bot spoke, nobody answered, very short
+    ("bot: Hi Kes, this is an AI assistant.", 4, ("voicemail", "voicemail")), # only the agent spoke, short: hung up on voicemail
+    ("bot: Hi Sam, this is Colaberry's AI assistant. Am I speaking with Sam?", 25, ("voicemail", "voicemail")),
+    ("bot: Hi Sam, this is an AI assistant.", 26, ("completed", "")),
+    # shapes of real shared agent calls, 2026-12-03 (names and numbers replaced)
+    ("human:Please try your \nbot:Hi Sam, this is \nhuman:call again later. Goodbye. \nbot:No \n", 5, ("voicemail", "voicemail")),
+    ("bot:Hi Sam, this is \nhuman:Yet. Please try your call again later. Goodbye. \nbot:No problem \n", 5, ("voicemail", "voicemail")),
+    ("bot:Hi Sam \nhuman:Will try to connect you. \n", 2, ("voicemail", "voicemail")),
+    ("bot:Hi Sam, this \nhuman:For five five five zero one zero zero one nine nine. \n", 7, ("voicemail", "voicemail")),
+    ("bot:Hi Sam, this is \nhuman:Please leave \nbot:Colaberry's AI \nhuman:your message for \n", 4, ("voicemail", "voicemail")),
+    ("bot:Hi Sam, \nhuman:If this person is available. \nbot:Yes, I'm here. Am I speaking with Sam?\nhuman:Thanks, Rica. \n"
+     "bot:Just checking in \nhuman:Please stay on the line. \nbot:I'm still here.\nbot:Are you still there?\n"
+     "human:I'm sorry. This person is not available. If you would like to leave an additional message. \n", 43, ("voicemail", "voicemail")),
+    # a person, however briefly, is never voicemail
+    ("bot:Hi Sam \nhuman:Please stay on the line, I will get Sam. \n", 15, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Sam is not available, who is this? \n", 12, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Hello? \n", 4, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Stop calling me. \n", 5, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Can you call again later? \n", 6, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Please try me later. \n", 6, ("completed", "")),
+    ("bot:Hi Sam \nhuman:One. \n", 6, ("completed", "")),
+    ("bot:Hi Sam \nhuman:Hi. This is Gus. \nbot:Sorry, wrong number. \nhuman:No, you dialed the correct number. \n", 27, ("completed", "")),
+    ("bot:Hi Sam \nhuman:My number is five five five zero one zero zero, call me tomorrow. \n", 20, ("completed", "")),
     ("bot: Hi Kes, this is an AI assistant.", 30, ("completed", "")),          # long silent call still goes to analysis
     ("plain text without speaker labels", 20, ("completed", "")),
     ("human: Please leave a message after the beep.", 12, ("voicemail", "voicemail")),

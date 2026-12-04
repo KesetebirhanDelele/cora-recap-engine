@@ -3590,3 +3590,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - First 3 results (read about 6:19 PM): each 4-5 s, no conversation. Two carried a "please try your call again later" recording and were classed completed / partial_engagement (2 staff tasks created); one was classed no-answer. No text or email queued to these leads. No next call queued for them. The recording appears in about 2% of the last 7 days of Synthflow cold calls (phrase search).
 - Recommended to Kes: set the Cold Lead switch back to Synthflow until the cause is known (at this note it is still on shared_voice_agent). Not checked: why the recording plays (caller number, carrier), the 4th result.
 - Seen in logs: scheduled texts are being blocked by the opt-out guard (24 h opt-out rate too high).
+
+## 2026-12-03 - Shared agent voicemail rule (branch fix/shared-agent-voicemail; NOT committed, NOT deployed)
+- CORRECTION to the "FIRST CALLS LOOK WRONG" note above: per Kes, the short calls are the agent hanging up on voicemail as designed, and the "try your call again later" recording means voicemail. The advice to switch Cold Lead back to Synthflow was withdrawn. The real gap was Cora recording them as answered.
+- Built: see spec/57 voicemail rule. Tests: 3217 passed, 117 skipped, 7 known earlier failures. Replay of 9 real shared agent calls: 8 now voicemail (5 were "completed", 1 "no-answer", 1 already voicemail, plus an earlier screener); the one real conversation stays completed.
+- Not done: records already misread are unchanged.
+- Added call-screener wording (the 43 s call at 7:50 PM, where the agent talked to a screener). Kes: "add the screener, then commit and deploy".
+- Day close (8:58 PM CT): 13 Cold Lead GHL handoffs, 8 with results, 5 (7:05-7:51 PM) with none and no error logged; 94 cold calls queued for 12-04 from 11:00 AM; no failed jobs or exceptions since 6 PM. New Lead dialer off (Kes: new leads are Explorers handled by Rose/Taiwo).
