@@ -3677,3 +3677,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Kes: remove "free" from call steps and facts; keep it only inside the address training.colaberry.com/start-free; a spoken address must never be flagged. Wording v2 (c5-v2, cold-v2) for Cold Lead and New Lead. Voice audit now also exempts the address path ("slash start dash free") and "start dash free" opening an agent turn (address cut between turns, seen on a real 12-04 call). Specs 35 and 57 updated.
 - Tests: 127 passed in the changed areas; full suite 3255 passed, 133 skipped, the 7 known earlier failures; ruff app unchanged at 56. Read-only replay of 3 days of transcripts: the new rule exempts only the cut-in-two address; every other agent "free" stays flagged.
 - Not done: the alert line still says "fix it in GHL Voice AI" for the shared agent (the source was Cora's wording); other GHL agents outside Cora also said "free" in the last 3 days.
+
+## 2026-12-04 - DEPLOYED: no "free" in call wording (d5e934c, about 4:36 PM CT)
+- Backup first: /root/backups/pre-no-free-20261204-2235.sql.gz (244M, gzip test ok). New image served /health 200 and built Cold Lead wording cold-v2 with 0 "free" outside the address before switching.
+- Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch. First call handed to GHL after the switch (4:37 PM CT): its facts and steps fields in GHL hold 0 "free" outside the address, address kept.
+- Kes approved: the 5 verified ghl_content_flag alerts resolved (audit rows, operator kes). Five older acknowledged content alerts left as they were.
+- Watch: the agent may still say "free" on its own; those calls are still flagged (correctly).
