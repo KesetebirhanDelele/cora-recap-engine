@@ -3651,3 +3651,11 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 
 ## 2026-12-04 - Approved for deploy: reply-reading fix and version lock
 - Kes: "deploy". Pre-deploy: the two reply/audit test files as quoted gave 131 passed, 14 skipped (database cases); full suite 3242 passed, 133 skipped, 7 known earlier failures; local replay and locked-image health checks passed (above). One content-alert database test fails with and without the change.
+
+## 2026-12-04 - DEPLOYED: reply-reading fix and version lock (merge 7ee7776, about 1:51 PM CT)
+- Backup first: /root/backups/pre-reply-sync-20261204-1348.sql.gz (244M, gzip test ok). Images built and a request served from the new image before switching.
+- Live: all services up; api, dashboard-api, public health and dashboard page 200; no web 500s, error lines or database errors in the minutes after the switch. Two reply-reading runs: 0 errors, 14 conversations each, replies 2 and 2.
+- Lead intake accepted again: 38 campaign-entry call jobs created after 12:42 PM CT (30 Cold Lead, 8 New Lead); none during the 11:44-12:42 outage. Whether any are re-sends of the 82 failed requests is unknown.
+- Read-only search of the last 72 h repeated: still only the 12:40 "Stop" text unstored (GHL SMS do-not-disturb already permanent). Older than 72 h not checked.
+- A do-not-call said on a 1:10 PM CT call was applied: lead closed, do-not-call set, no queued jobs, GHL opt-out recorded.
+- Open: 82 failed intake requests; early-hours GHL dialing; handoffs without results; one content-flag alert database test fails (older).
