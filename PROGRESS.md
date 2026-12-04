@@ -3583,3 +3583,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Production already has `cold_lead_dialer` = shared_voice_agent with an empty list, so DEPLOYING THIS STARTS GHL calling for all Cold Leads. Rollback: set the Cold Lead card to Synthflow.
 - Tests: 3203 passed, 117 skipped, 7 known earlier failures; frontend type check clean.
 - Kes confirmed deploy in writing about 6 PM CT, accepting that these are untested calls to real leads and that the open approval-hold / content-check item (spec/57 C8) is not closed. Result in the next note.
+
+## 2026-12-03 - Cold Lead to GHL for all leads DEPLOYED (about 6:01 PM CT, merge 0f84d31) - FIRST CALLS LOOK WRONG
+- Backup first: /root/backups/pre-cold-all-20261203-2359.sql.gz (244M, gzip test ok). Services up; health 200 (also public) about 6:09 PM; no error lines, exceptions or failed jobs.
+- Routing works: 4 Cold Lead handoffs 6:02-6:16 PM, 0 Synthflow cold calls after 6:03 PM; 13 cold calls still pending today.
+- First 3 results (read about 6:19 PM): each 4-5 s, no conversation. Two carried a "please try your call again later" recording and were classed completed / partial_engagement (2 staff tasks created); one was classed no-answer. No text or email queued to these leads. No next call queued for them. The recording appears in about 2% of the last 7 days of Synthflow cold calls (phrase search).
+- Recommended to Kes: set the Cold Lead switch back to Synthflow until the cause is known (at this note it is still on shared_voice_agent). Not checked: why the recording plays (caller number, carrier), the 4th result.
+- Seen in logs: scheduled texts are being blocked by the opt-out guard (24 h opt-out rate too high).
