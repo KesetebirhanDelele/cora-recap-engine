@@ -171,3 +171,21 @@ Acceptance: with the Cold Lead switch on GHL and one number on its list, only th
 **Change 2026-12-03 evening (Kes: "No test list. Go to production with cold leads via GHL"):** `COLD_ALLOWLIST_EMPTY_MEANS_EVERYONE = True`. With the Cold Lead switch on GHL and an empty list, every Cold Lead goes to the shared agent; a non-empty list limits it to those leads. This replaces the "empty means nobody" line above for Cold Lead only. New Lead is unchanged. Rollback: set the Cold Lead switch to Synthflow (no deploy needed). Not verified before release: any Cold Lead call through GHL; voicemail handling at volume; phone-number match for the one-call-per-day cap.
 
 **Voicemail rule for shared agent calls (2026-12-03, Kes):** the agent hangs up on voicemail. A call counts as voicemail when the person's side is a voicemail greeting or another machine message (network "please try your call", screener "will try to connect you", a greeting that only reads a number out, a phone's call screener saying the person is or is not available), or when only the agent spoke and the call lasted 25 seconds or less. Any other reply from a person, however short, stays a completed call. No transcript at all stays no-answer. Synthflow calls are not affected. Code: `app/core/shared_voice_result.py` `classify_call`.
+
+## Correction 2026-12-04: a screened call is voicemail only when nobody comes on
+
+Found live: a call screener put the real person on, who talked for two minutes and said they were not interested. The
+2026-12-03 screener rule read the whole call as voicemail, so intent detection never ran and follow-ups were queued.
+
+Rules (`app/core/shared_voice_result.py`):
+- Call-screener wording present: voicemail only if EVERY sentence on the person's side is screener wording, voicemail
+  wording or screener filler ("please stay on the line", "thanks, <name>", "I'm sorry", "goodbye"). Any other sentence
+  means a person came on: completed, and normal call analysis (including "not interested") runs. When in doubt: completed.
+- "Trying to reach is not available" is screener wording. An automated payment line is voicemail only when it is the last
+  sentence heard.
+- Acceptance: tests in `tests/unit/test_shared_voice_result.py` (screener only; screener then a person; screener then
+  "stop calling"; a person quoting screener-like words).
+
+Open: GHL controls the actual dial time of a handed-over call. On 2026-12-04 three calls handed over the evening before
+were placed 7:25-8:03 AM Central. Cora stays on GHL (Kes, 2026-12-04); Kes aligned the agent and workflow time windows
+to 10 AM-8 PM Central. Watch whether GHL keeps to them.
