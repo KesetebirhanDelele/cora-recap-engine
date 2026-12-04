@@ -616,6 +616,28 @@ def launch_outbound_call_job(job_id: str) -> None:
             session.commit()
             return
 
+        # ── "Not interested" cool-off / wrong number (spec/36) ─────────────────
+        # Catches jobs scheduled before the person said no, or by a path that skips enter_campaign(). A call the lead
+        # asked for afterwards still goes. A reply waiting for review holds the call for a day instead of dropping it.
+        from app.core.call_policy import is_lead_requested_callback
+        from app.services import stop_memory
+
+        hold = stop_memory.contact_hold(session, settings, contact_id, phone)
+        if hold is not None and (hold.kind == "wrong_number" or not is_lead_requested_callback(payload)):
+            logger.warning(
+                "launch_outbound_call_job: %s — %s | contact_id=%s job_id=%s",
+                hold.reason, "holding" if hold.kind == "review" else "cancelling", contact_id, job_id,
+            )
+            if hold.kind == "review":
+                release_job_to_pending(session, job, defer_seconds=86400)
+            else:
+                from app.core.intent_actions import _cancel_contact_jobs
+                from app.worker.claim import cancel_job
+                cancel_job(session, job.id)
+                _cancel_contact_jobs(session, contact_id, exclude_job_id=job.id)
+            session.commit()
+            return
+
         # ── "spam likely" GHL tag guard ─────────────────────────────────────────
         # lead_state has no concept of GHL's own tags — this reads GHL live at
         # dial time to catch contacts GHL (or a carrier-side spam flag synced

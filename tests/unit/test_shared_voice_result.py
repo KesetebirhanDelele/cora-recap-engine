@@ -90,6 +90,22 @@ def test_find_call_log_tolerates_bad_rows_and_a_naive_since():
     ("bot:Hi Sam, \nhuman:If this person is available. \nbot:Yes, I'm here. Am I speaking with Sam?\nhuman:Thanks, Rica. \n"
      "bot:Just checking in \nhuman:Please stay on the line. \nbot:I'm still here.\nbot:Are you still there?\n"
      "human:I'm sorry. This person is not available. If you would like to leave an additional message. \n", 43, ("voicemail", "voicemail")),
+    # real shapes, 2026-12-04 (names replaced): screener only, "not available" recording, payment line
+    ("bot:Hi \nhuman:See if this person is available. \nbot:I'm here! \nhuman:Thanks, \nbot:Hi Sam \nhuman:Alex. Please stay on the line. \n"
+     "bot:I'm still here. \nhuman:I'm sorry. This person is not available. If you would like to leave an additional message, \n", 44, ("voicemail", "voicemail")),
+    ("bot:Hi Sam, \nhuman:Trying to reach is not available. \n", 2, ("voicemail", "voicemail")),
+    ("bot:Hi \nhuman:Billing office. This call may be recorded for quality and training purposes. \n"
+     "human:If you'd like to make a payment using an automated system, \n", 8, ("voicemail", "voicemail")),
+    ("bot:Hi \nhuman:If you record your name and reason for calling, I'll see if this person is available. \n", 12, ("voicemail", "voicemail")),
+    # the screener put the real person on: a conversation, never voicemail
+    ("bot:Hi \nhuman:see if this person is available. \nbot:Am I speaking with Sam?\nhuman:Thanks, Sam. Please stay on the line. \n"
+     "bot:Are you still there?\nhuman:Hello? \nhuman:Yes. How can I help you? \nbot:I'm an AI assistant. \nhuman:What is the cost? \n"
+     "bot:Free to start. \nhuman:Okay. Not interested at this time.\n", 146, ("completed", "")),
+    ("bot:Hi \nhuman:If you record your name and reason for calling, I'll see if this person is available. \n"
+     "bot:This is Colaberry. \nhuman:Stop calling me. \n", 30, ("completed", "")),
+    ("bot:Hi \nhuman:See if this person is available. \nbot:Sam? \nhuman:Thanks, no. \n", 15, ("completed", "")),
+    ("bot:Hi \nhuman:The person you're trying to reach is not available. This is Pat, who is calling? \n", 12, ("completed", "")),
+    ("bot:Hi \nhuman:I tried to make a payment using your automated system. It failed. \n", 20, ("completed", "")),
     # a person, however briefly, is never voicemail
     ("bot:Hi Sam \nhuman:Please stay on the line, I will get Sam. \n", 15, ("completed", "")),
     ("bot:Hi Sam \nhuman:Sam is not available, who is this? \n", 12, ("completed", "")),

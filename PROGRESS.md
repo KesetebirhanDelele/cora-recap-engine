@@ -3604,3 +3604,25 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Live checks 9:07 PM CT: all services up; api, dashboard-api, public health and page 200; 0 error lines; no failed jobs, exceptions or overdue jobs; new rule confirmed in a worker. Switches: cold = shared_voice_agent, new = off, shadow off, nothing paused.
 - Not verified: a new live GHL call read under the rule (none due until 11:00 AM CT 12-04). 5 handoffs from 7:05-7:51 PM still have no result; their readers are pending (next look 9:13 PM).
 - Not done: records misread before this deploy are unchanged.
+
+## 2026-12-04 - Off-hours GHL calls triaged; screener rule fixed (NOT committed, NOT deployed)
+- Alert "called outside allowed hours" was correct: 3 calls handed to GHL the evening of 12-03 were placed 7:25-8:03 AM CT. Why GHL held them is unverified. 2 more handoffs from 12-03 evening still had no result at 10:30 AM.
+- Bug found: the 12-03 screener rule read a real 146 s conversation (ended "not interested") as voicemail. With Kes's approval, Cora's not-interested handling was applied to that one lead at 10:57 AM CT: 4 queued jobs cancelled, lead closed, GHL accepted AI Campaign=No.
+- Kes: stay on GHL, no switch back to Synthflow. Kes set the voice agent hours to 10 AM-8 PM CT, matching the workflow. GHL screens still include Saturday and Sunday; Cora's cold window is weekdays only.
+- Fix built on branch fix/shared-agent-screener-person (spec/57 correction). Tests: 3229 passed, 117 skipped, 7 known earlier failures; ruff clean on the changed file. Replay of 20 real shared agent calls: the misread conversation becomes completed, 2 recordings from this morning become voicemail, the other differences are 12-03 records saved before the voicemail rule.
+- Not done: no deploy; stored records unchanged; the "please continue only if you wish to proceed" screener still reads as completed.
+
+## 2026-12-04 - "Not interested" handling verified (read only; gaps NOT fixed)
+- Answered calls: works. 24 people in 60 days, all closed, nothing queued now.
+- Text replies: the opt-out step gets the GHL contact id while Cora's lead is keyed by phone, so the Cora lead is not closed and its jobs are not cancelled (6 replies; 5 have a lead record, none closed; 2 were called afterwards).
+- A closed lead is restarted if GHL sends it to a campaign again (enter_campaign and the dial job do not check "closed"): 2 of the 24 were called again weeks later.
+- By code: a long or unclear "not interested" reply waits for review without being closed.
+- Fix proposed to Kes; waiting for approval.
+
+## 2026-12-04 - "Not interested" cool-off and reply matching built (NOT committed, NOT deployed)
+- Kes: "not interested" removes all remaining steps of the cycle; the person may be recontacted after about 2 months.
+- Cause confirmed: all lead rows are keyed by phone; replies carry the GHL id. Correction to the note above: follow-up texts and emails after a text "not interested" were already withheld at send time; calls and the lead record were the gap.
+- Built: spec/36 addendum 2026-12-04. No migration; no records changed. Past "not interested" replies are honoured by the new checks through the phone stored on their record.
+
+## 2026-12-04 - Approved for deploy: screener fix and "not interested" cool-off
+- Kes: "deploy". Final tests: 3241 passed, 131 skipped, 7 known earlier failures; opt-out and cool-off database tests passed on a temporary local database. Read-only preview on live data: of 206 people with a queued call, the new check stops 2 (wrong number / invalid).

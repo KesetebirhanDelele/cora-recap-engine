@@ -118,22 +118,76 @@ def _lead_snapshot(session: Session, contact_id: str) -> dict | None:
     return {"contact_id": row[0], "do_not_call": bool(row[1]), "status": row[2]} if row else None
 
 
-def _stop_cora_outreach(session: Session, settings: Any, contact_id: str, scope: set[str], kind: str) -> dict | None:
-    """Cora's own records: calls stop (do_not_call) for any call-scope opt-out; wrong number / not interested close the lead."""
+def _cora_leads(session: Session, settings: Any, contact_id: str, ghl: Any = None,
+                record: dict | None = None) -> tuple[list[str], str]:
+    """(every Cora lead id for this person, their phone). Cora files leads under the phone number while replies and DND
+    writes carry the GHL contact id, so a GHL id is looked up in GHL for its phone. Raises when GHL cannot be read."""
+    from app.services import stop_memory as sm
+
+    phone = sm.phone_key(contact_id)
+    if not phone:
+        if record is None:
+            _, record = _resolve(ghl or _ghl(settings), contact_id)
+        rec = (record or {}).get("contact", record or {}) or {}
+        phone = sm.phone_key(rec.get("phone"))
+    return [r[0] for r in sm.lead_rows(session, contact_id, phone)], phone
+
+
+def _stop_cora_outreach(session: Session, settings: Any, contact_id: str, scope: set[str], kind: str, *,
+                        ghl: Any = None, record: dict | None = None) -> dict | None:
+    """Cora's own records: calls stop (do_not_call) for any call-scope opt-out; wrong number / not interested close the
+    lead. Every queued job of the person goes, under every id Cora knows them by. Returns the lead's earlier state."""
     from app.core import intent_actions as ia
 
-    prior = _lead_snapshot(session, contact_id)
-    lead_id = (prior or {}).get("contact_id") or contact_id
-    if kind == oo.DND and oo.CALL in scope:
-        ia._update_lead_state(session, lead_id, do_not_call=True, status="closed")
-        ia._cancel_contact_jobs(session, lead_id, exclude_job_id="")
-    elif kind == oo.WRONG_NUMBER:
-        ia._handle_wrong_number(session, lead_id, "", {}, settings)
-        ia._cancel_contact_jobs(session, lead_id, exclude_job_id="")
-    elif kind == oo.NOT_INTERESTED:
-        ia._handle_not_interested(session, lead_id, "", {}, settings)
-        ia._cancel_contact_jobs(session, lead_id, exclude_job_id="")
+    call_stop = kind == oo.DND and oo.CALL in scope
+    if not call_stop and kind not in (oo.WRONG_NUMBER, oo.NOT_INTERESTED):
+        return _lead_snapshot(session, contact_id)
+    lead_ids, phone = _cora_leads(session, settings, contact_id, ghl, record)
+    prior = _lead_snapshot(session, lead_ids[0]) if lead_ids else None
+    for lead_id in lead_ids:
+        ia._update_lead_state(session, lead_id, status="closed", do_not_call=True if call_stop else None,
+                              invalid=True if kind == oo.WRONG_NUMBER else None)
+    for key in sorted({contact_id, phone, *lead_ids} - {""}):
+        ia._cancel_contact_jobs(session, key, exclude_job_id="")
+    if not call_stop:
+        ia._write_ghl_campaign_off(contact_id, settings, kind, session)
     return prior
+
+
+def _remember_phone(session: Session, action_id: str | None, phone: str) -> None:
+    """The phone on the record is what lets the dial-time check (keyed by phone) find this reply."""
+    if action_id and phone:
+        session.execute(text("UPDATE optout_actions SET contact_phone = :p WHERE id = :i"), {"p": phone, "i": action_id})
+
+
+def _reply_phone(session: Session, settings: Any, contact_id: str, ghl: Any) -> str:
+    try:
+        return _cora_leads(session, settings, contact_id, ghl)[1]
+    except Exception as exc:
+        logger.warning("optout: no phone for the reply | contact=%s: %s", contact_id, exc)
+        return ""
+
+
+def _close_from_reply(session: Session, settings: Any, ghl: Any, *, contact_id: str, kind: str, channel: str,
+                      external_id: str | None, phrase: str, excerpt: str, decided_by: str = "auto",
+                      confidence: str = oo.HIGH) -> str:
+    """Apply a 'not interested' / 'wrong number' reply. If the person cannot be looked up, it goes to review (which
+    holds calls and sends) instead of being lost."""
+    try:
+        phone = _cora_leads(session, settings, contact_id, ghl)[1]
+        prior = _stop_cora_outreach(session, settings, contact_id, set(), kind, ghl=ghl)
+    except Exception as exc:
+        logger.error("optout: could not apply %s reply | contact=%s: %s", kind, contact_id, exc)
+        _propose(session, contact_id=contact_id, scope=set(), source=channel + "_reply", external_id=external_id,
+                 phrase=phrase, excerpt=excerpt, reason=("could not look the lead up: " + str(exc))[:280], kind=kind)
+        return "review"
+    rid = _insert(session, contact_id=contact_id, source=channel + "_reply", external_id=external_id, kind=kind,
+                  scope=set(), confidence=confidence, decided_by=decided_by, status="applied", phrase=phrase,
+                  excerpt=excerpt, previous={"lead_state": prior})
+    _remember_phone(session, rid, phone)
+    if rid:
+        _audit(session, "optout_applied", rid, {"kind": kind, "source": channel + "_reply"})
+    return "applied"
 
 
 def _already(session: Session, source: str, external_id: str | None) -> bool:
@@ -183,9 +237,9 @@ def apply_dnd(session: Session, settings: Any, ghl: Any, *, contact_id: str, sco
             previous["no_ghl_contact"] = True
         elif todo:
             ghl.set_dnd(real_id, todo, active=True, reason=f"Lead opt-out ({source}): {phrase}", mode_flags=flags)
-        prior = _stop_cora_outreach(session, settings, real_id, set(scope), oo.DND)
+        prior = _stop_cora_outreach(session, settings, real_id, set(scope), oo.DND, ghl=ghl, record=rec)
         if prior is None and no_contact and not real_id.startswith("+"):
-            prior = _stop_cora_outreach(session, settings, "+" + real_id, set(scope), oo.DND)    # bare digits -> E.164
+            prior = _stop_cora_outreach(session, settings, "+" + real_id, set(scope), oo.DND, record={})    # bare digits -> E.164
         previous["lead_state"] = prior
         status = "applied"
         if no_contact:
@@ -217,9 +271,10 @@ def apply_dnd(session: Session, settings: Any, ghl: Any, *, contact_id: str, sco
 
 
 def _propose(session: Session, *, contact_id: str, scope, source: str, external_id: str | None, phrase: str,
-             excerpt: str, reason: str, kind: str = oo.DND) -> None:
-    _insert(session, contact_id=contact_id, source=source, external_id=external_id, kind=kind, scope=scope,
-            confidence=oo.MEDIUM, decided_by="auto", status="review", phrase=phrase, excerpt=excerpt, reason=reason)
+             excerpt: str, reason: str, kind: str = oo.DND, phone: str = "") -> None:
+    rid = _insert(session, contact_id=contact_id, source=source, external_id=external_id, kind=kind, scope=scope,
+                  confidence=oo.MEDIUM, decided_by="auto", status="review", phrase=phrase, excerpt=excerpt, reason=reason)
+    _remember_phone(session, rid, phone)
 
 
 # ── LLM judge for free-form replies ──────────────────────────────────────────
@@ -304,15 +359,11 @@ def _handle_reply(session: Session, settings: Any, ghl: Any, channel: str, messa
     if cl.kind in (oo.NOT_INTERESTED, oo.WRONG_NUMBER):
         if len(cleaned) > SHORT_REPLY_CHARS:
             _propose(session, contact_id=contact_id, scope=set(), source=channel + "_reply", external_id=ext,
-                     phrase=cl.phrase, excerpt=ex, reason="long reply - confirm", kind=cl.kind)
+                     phrase=cl.phrase, excerpt=ex, reason="long reply - confirm", kind=cl.kind,
+                     phone=_reply_phone(session, settings, contact_id, ghl))
             return "review"
-        prior = _stop_cora_outreach(session, settings, contact_id, set(), cl.kind)
-        rid = _insert(session, contact_id=contact_id, source=channel + "_reply", external_id=ext, kind=cl.kind,
-                      scope=set(), confidence=oo.HIGH, decided_by="auto", status="applied", phrase=cl.phrase,
-                      excerpt=ex, previous={"lead_state": prior})
-        if rid:
-            _audit(session, "optout_applied", rid, {"kind": cl.kind, "source": channel + "_reply"})
-        return "applied"
+        return _close_from_reply(session, settings, ghl, contact_id=contact_id, kind=cl.kind, channel=channel,
+                                 external_id=ext, phrase=cl.phrase, excerpt=ex)
     # unclear: ask the LLM (bounded), else review
     if _llm_on(session, settings) and (llm_budget is None or llm_budget[0] > 0):
         if llm_budget is not None:
@@ -326,6 +377,15 @@ def _handle_reply(session: Session, settings: Any, ghl: Any, channel: str, messa
                                  decided_by="llm", confidence=oo.MEDIUM)
             if decision == "other" and conf >= LLM_MIN_CONFIDENCE:
                 return "none"
+            if decision in (oo.NOT_INTERESTED, oo.WRONG_NUMBER):
+                if conf >= LLM_MIN_CONFIDENCE:
+                    return _close_from_reply(session, settings, ghl, contact_id=contact_id, kind=decision, channel=channel,
+                                             external_id=ext, phrase=f"LLM: {why}", excerpt=ex, decided_by="llm",
+                                             confidence=oo.MEDIUM)
+                _propose(session, contact_id=contact_id, scope=set(), source=channel + "_reply", external_id=ext,
+                         phrase=f"LLM {conf:.2f}: {why}", excerpt=ex, reason="LLM not sure enough", kind=decision,
+                         phone=_reply_phone(session, settings, contact_id, ghl))
+                return "review"
             if decision in _DECISION_SCOPE:
                 _propose(session, contact_id=contact_id, scope=_DECISION_SCOPE[decision], source=channel + "_reply",
                          external_id=ext, phrase=f"LLM {conf:.2f}: {why}", excerpt=ex, reason="LLM not sure enough")
@@ -437,7 +497,7 @@ def review_apply(session: Session, settings: Any, action_id: str, operator: str,
         raise ValueError("not awaiting review")
     chosen = scope if scope else _scope_set(a["scope"]) or set(oo.ALL)
     if a["kind"] in (oo.NOT_INTERESTED, oo.WRONG_NUMBER):
-        prior = _stop_cora_outreach(session, settings, a["contact_id"], set(), a["kind"])
+        prior = _stop_cora_outreach(session, settings, a["contact_id"], set(), a["kind"], ghl=ghl)
         session.execute(text("UPDATE optout_actions SET status='applied', decided_by=:by, resolved_at=:n, "
                              "previous_state=CAST(:pv AS jsonb) WHERE id=:i"),
                         {"by": operator, "n": _now(), "pv": json.dumps({"lead_state": prior}), "i": action_id})
@@ -528,11 +588,18 @@ def cora_block_reason(session: Session, contact_ids: list[str], channel: str) ->
     v = cora_state_verdict(lead_d, stop)
     if v is not None and v.action == BLOCK:
         return v.reason
-    rows = session.execute(text("""SELECT kind, scope, status FROM optout_actions
-                                   WHERE contact_id = ANY(:i) AND status IN ('applied','review')"""), {"i": ids}).fetchall()
-    for kind, scope, status in rows:
-        if kind in (oo.NOT_INTERESTED, oo.WRONG_NUMBER) and status == "applied":
-            return f"lead said {kind.replace('_', ' ')}"
+    from app.services import stop_memory
+
+    rows = session.execute(text("""SELECT kind, scope, status, created_at >= :since FROM optout_actions
+                                   WHERE (contact_id = ANY(:i) OR contact_phone = ANY(:i)) AND status IN ('applied','review')"""),
+                           {"i": ids, "since": stop_memory.cutoff(session)}).fetchall()
+    for kind, scope, status, recent in rows:
+        if kind in (oo.NOT_INTERESTED, oo.WRONG_NUMBER):
+            label = kind.replace("_", " ")
+            if status == "review":
+                return f"a '{label}' reply is awaiting review"
+            if kind == oo.WRONG_NUMBER or recent:          # "not interested" lapses after the cool-off
+                return f"lead said {label}"
         if kind == oo.DND and channel in _scope_set(scope):
             return "lead opted out of " + channel + (" (awaiting review)" if status == "review" else "")
     return None

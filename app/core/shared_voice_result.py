@@ -26,11 +26,20 @@ SILENT_VOICEMAIL_MAX_SECONDS = 25
 _MACHINE_MESSAGE = re.compile(r"please\s+try\s+your\s+call\b|try\s+your\s+call\s+again|will\s+try\s+to\s+connect\s+you", re.IGNORECASE)
 _NUMBER_READBACK = re.compile(r"\W*(?:for\W+)?(?:(?:\d|zero|oh|one|two|three|four|five|six|seven|eight|nine)\b\W*|\d){7,}", re.IGNORECASE)
 _MACHINE_MAX_CHARS = 120      # longer than this is a person talking, whatever words it contains
-# A phone's call screener talks for longer (real call, 2026-12-03: it asked, thanked, then said the person was not
-# available, while the agent kept answering it). Its wording is specific enough for the longer greeting limit.
+# A phone's call screener asks, thanks, and may then say the person is not available, while the agent keeps answering it.
+# It can also put the REAL PERSON on (real call, 2026-12-04: screener, then a conversation ending "not interested", read
+# as voicemail by the first version of this rule). So a screened call is voicemail only when EVERY sentence on the
+# person's side is screener wording, voicemail wording or screener filler. One other sentence means somebody came on.
 _CALL_SCREENER = re.compile(
-    r"if\s+this\s+person\s+is\s+available|this\s+person\s+is\s+not\s+available|leave\s+an\s+additional\s+message", re.IGNORECASE)
-_SCREENER_MAX_CHARS = 300
+    r"if\s+this\s+person\s+is\s+available|this\s+person\s+is\s+not\s+available|leave\s+an\s+additional\s+message|"
+    r"trying\s+to\s+reach\s+is\s+not\s+available", re.IGNORECASE)
+_SCREENER_FILLER = re.compile(
+    r"(?:i[’'\s]?m\s+)?sorry|please\s+(?:stay\s+on\s+the\s+line|hold(?:\s+on)?)|good\s*bye|bye|"
+    r"(?:thanks|thank\s+you)(?:[\s,]+(?!no\b|yes\b|stop\b)[a-z’'\-]+)?", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.?!]+")
+# An automated payment line (real call, 2026-12-04). Voicemail only when that is the last sentence heard.
+_PAYMENT_LINE = re.compile(r"make\s+a\s+payment\s+using\s+(?:an|our)\s+automated\s+system\W*$", re.IGNORECASE)
+_PAYMENT_LINE_MAX_CHARS = 300
 
 # The call log is expected within minutes, but GHL holds a second call for a contact until the next day (22 to 25 hours
 # seen), so the reader waits this long before telling someone.
@@ -79,10 +88,22 @@ def find_call_log(logs: list[dict], *, since: datetime, taken_ids: set[str] | fr
     return best[1] if best else None
 
 
+def _only_screener(said: str) -> bool:
+    """True when nothing but a call screener (or the voicemail behind it) was heard."""
+    for sentence in _SENTENCE_END.split(said):
+        words = sentence.strip(" ,;:-")
+        if words and not (_CALL_SCREENER.search(words) or _MACHINE_MESSAGE.search(words) or is_voicemail_greeting(words)
+                          or _SCREENER_FILLER.fullmatch(words)):
+            return False
+    return True
+
+
 def _is_machine_message(said: str) -> bool:
+    if _CALL_SCREENER.search(said):       # first: a screener's own wording can look like a voicemail greeting
+        return _only_screener(said)
     if is_voicemail_greeting(said):
         return True
-    if len(said) <= _SCREENER_MAX_CHARS and _CALL_SCREENER.search(said):
+    if len(said) <= _PAYMENT_LINE_MAX_CHARS and _PAYMENT_LINE.search(said):
         return True
     return len(said) <= _MACHINE_MAX_CHARS and bool(_MACHINE_MESSAGE.search(said) or _NUMBER_READBACK.fullmatch(said))
 

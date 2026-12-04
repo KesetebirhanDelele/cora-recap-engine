@@ -157,6 +157,19 @@ def enter_campaign(
         _record_skip(session, lead, campaign_name, "do_not_call")
         return
 
+    # ── "Not interested" cool-off / wrong number (spec/36) ───────────────────
+    # GHL re-sends closed leads; without this a person who said no was simply
+    # scheduled again (found live 2026-12-04). Database only; fails open.
+    from app.services import stop_memory
+    hold = stop_memory.contact_hold(session, settings, lead.contact_id, lead.normalized_phone)
+    if hold is not None:
+        logger.info(
+            "enter_campaign: %s — skipping entry | contact_id=%s campaign=%s",
+            hold.reason, lead.contact_id, campaign_name,
+        )
+        _record_skip(session, lead, campaign_name, hold.skip_reason)
+        return
+
     # ── Urgent-escalation guard ──────────────────────────────────────────────
     # A lead who recently escalated to a human or had a callback/appointment
     # booked must not be re-entered into an unrelated cold-pitch campaign
@@ -256,10 +269,16 @@ def enter_campaign(
     # calls from view — see PROGRESS.md 2026-08-24 for the incident this
     # was found from.
     now = datetime.now(tz=timezone.utc)
+    # A lead closed for "not interested" whose cool-off has passed is reopened, or its follow-ups would stay blocked.
+    reopen = {}
+    if (getattr(lead, "status", None) == "closed"
+            and stop_memory.cooled_off(session, settings, lead.contact_id, lead.normalized_phone)):
+        reopen = {"status": "active"}
     session.execute(
         update(LeadState)
         .where(LeadState.id == lead.id, LeadState.version == lead.version)
         .values(
+            **reopen,
             ai_campaign_value=None,
             campaign_name=campaign_name,
             next_action_at=None,

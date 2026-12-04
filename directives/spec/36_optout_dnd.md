@@ -56,3 +56,22 @@ Tests: `tests/unit/test_optout.py` (wording matrix + DB-backed apply / idempoten
 - Now: each NEW inbound email is read as a single message and the quoted original is cut (`_use_own_words`) before the echo check, storage, opt-out and "asked to be contacted" checks. If it cannot be read, the list text is kept and a warning logged. Swearing is ignored between the verb and its object.
 - Not retroactive: emails already recorded are not re-read.
 - Tests: tests/unit/test_email_optout_own_words.py.
+
+## Addendum 2026-12-04: "not interested" cool-off, and replies matched to the lead
+
+Found live: Cora files leads under the phone number, replies arrive under the GHL contact id, so a "not interested" text
+never closed the lead or cancelled its calls (follow-up texts and emails were withheld at send time, calls were not).
+A GHL re-send could also restart a closed lead.
+
+Rules (Kes, 2026-12-04), `app/services/stop_memory.py`:
+- A reply is matched to every Cora lead of that person (GHL id, then the GHL record's phone). All their queued jobs go.
+- "Not interested" (call or reply) ends the current campaign cycle. Campaign entry and dialing are refused for
+  `not_interested_cooloff_days` (default 60). After that a new campaign entry reopens the lead.
+- A call the lead asks for afterwards still goes. "Stop" / do-not-call and wrong number never lapse.
+- A "not interested" / "wrong number" reply waiting for review holds sends, and holds calls a day at a time.
+- A model judgement of not interested / wrong number is applied at >= 0.85 confidence, otherwise it waits for review.
+- If the person cannot be looked up in GHL, the reply goes to review instead of being lost.
+- Unchanged: a New Lead "not interested" closes the lead (only "not now" / unsure moves it to Cold Lead).
+
+Acceptance: `tests/unit/test_not_interested_cooloff.py` (database cases opt in with `WRONG_DATE_TEST_DATABASE_URL`).
+Not covered: a call already handed to the GHL voice agent cannot be recalled from Cora.
