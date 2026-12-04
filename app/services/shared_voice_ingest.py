@@ -26,7 +26,9 @@ from app.core import shared_voice_actions as sva
 from app.core.shared_voice_result import (
     MAX_WAIT,
     build_call_payload,
+    build_unanswered_payload,
     find_call_log,
+    find_unanswered_call,
     next_delay_seconds,
 )
 from app.models.scheduled_job import ScheduledJob
@@ -84,8 +86,13 @@ def ensure_ingest_job(session: Session, row: SharedVoiceHandoff, now: datetime |
 
 def ingest_handoff_result(
     session: Session, client, handoff_job_id: str, *, now: datetime | None = None, attempt: int = 0, agent_id: str = "",
+    conversations_client=None,
 ) -> IngestOutcome:
-    """Look for the call GHL made for this handoff and, if it is there, hand it to Cora's call processing."""
+    """Look for the call GHL made for this handoff and, if it is there, hand it to Cora's call processing.
+
+    A call that connected has a Voice AI call log. A call that never connected (failed, busy, no answer) has none, only
+    a call record in the contact's conversation, read with `conversations_client` (the conversations-scoped token).
+    Without that client, unanswered calls stay unread until the 36-hour warning, as before."""
     now = now or datetime.now(timezone.utc)
     row = session.scalars(
         select(SharedVoiceHandoff).where(SharedVoiceHandoff.job_id == handoff_job_id)
@@ -114,16 +121,15 @@ def ingest_handoff_result(
     ))
     log = find_call_log(logs, since=written, taken_ids=taken, agent_id=agent_id)
     if log is None:
+        unanswered = _find_unanswered(conversations_client, row.contact_id, since=written, now=now, taken=taken)
+        if unanswered is not None:
+            return _record_unanswered(session, client, row, unanswered, now=now)
         if aged_out:
             return _give_up(session, row, "no_call_result_36h")
         return IngestOutcome("waiting", delay_seconds=next_delay_seconds(attempt), reasons=["no_call_log_yet"])
 
+    cora_contact_id, campaign = _dial_context(session, row)
     cora_job = session.get(ScheduledJob, handoff_job_id)
-    cora_contact_id = str((cora_job.payload_json or {}).get("contact_id") or "") if cora_job is not None else ""
-    if not cora_contact_id:
-        logger.warning("shared voice ingest: dial job not found, using the GHL contact id | job_id=%s", handoff_job_id)
-        cora_contact_id = row.contact_id
-    campaign = str((cora_job.payload_json or {}).get("campaign_name") or "") if cora_job is not None else ""
 
     booking_ran, transfers = sva.parse_actions(log.get("executedCallActions"))
     appointments: list[dict] | None = []
@@ -169,6 +175,62 @@ def ingest_handoff_result(
     logger.info("shared voice ingest: call handed to processing | job_id=%s call_id=%s status=%s",
                 handoff_job_id, call_id, payload["call_status"])
     return IngestOutcome("ingested", call_id=call_id)
+
+
+def _dial_context(session: Session, row: SharedVoiceHandoff) -> tuple[str, str]:
+    """(Cora's lead id, campaign name) from the dial job; the GHL contact id when the job is gone."""
+    cora_job = session.get(ScheduledJob, row.job_id)
+    cora_contact_id = str((cora_job.payload_json or {}).get("contact_id") or "") if cora_job is not None else ""
+    if not cora_contact_id:
+        logger.warning("shared voice ingest: dial job not found, using the GHL contact id | job_id=%s", row.job_id)
+        cora_contact_id = row.contact_id
+    campaign = str((cora_job.payload_json or {}).get("campaign_name") or "") if cora_job is not None else ""
+    return cora_contact_id, campaign
+
+
+def _find_unanswered(conversations_client, ghl_contact_id: str, *, since: datetime, now: datetime,
+                     taken: set) -> dict | None:
+    """The unanswered call record for this handoff, or None. A failed read is "not found": the reader looks again."""
+    if conversations_client is None:
+        return None
+    try:
+        messages: list[dict] = []
+        for conv in conversations_client.get_conversations_by_contact(ghl_contact_id, limit=5):
+            if conv.get("id"):
+                messages.extend(conversations_client.get_conversation_messages(conv["id"], limit=30))
+    except Exception as exc:  # noqa: BLE001 - unreadable conversation means "look again", never a lost call
+        logger.warning("shared voice ingest: conversation not readable: %s", type(exc).__name__)
+        return None
+    return find_unanswered_call(messages, since=since, now=now, taken_ids=taken)
+
+
+def _record_unanswered(session: Session, client, row: SharedVoiceHandoff, msg: dict, *, now: datetime) -> IngestOutcome:
+    """Attach the unanswered call to the handoff and schedule Cora's call processing, in one transaction."""
+    from app.worker.scheduler import schedule_job
+
+    cora_contact_id, campaign = _dial_context(session, row)
+    cora_job = session.get(ScheduledJob, row.job_id)
+    dial_phone = str((cora_job.payload_json or {}).get("phone_number") or "") if cora_job is not None else ""
+    payload = build_unanswered_payload(
+        msg, cora_contact_id=cora_contact_id, ghl_contact_id=row.contact_id, reference=row.reference,
+        campaign_name=campaign or row.campaign_name or "New Lead",
+        phone=dial_phone or (cora_contact_id if cora_contact_id.startswith("+") else ""),
+        lead_name=_lead_name(client, row.contact_id),
+    )
+    call_id = payload["call_id"]
+    row.ghl_call_id = call_id
+    row.result_at = now
+    row.error = None
+    try:
+        schedule_job(session=session, job_type="process_call_event", entity_type="call", entity_id=call_id,
+                     run_at=now, payload=payload)
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        return IngestOutcome("waiting", delay_seconds=60, reasons=["call_record_taken"])
+    logger.info("shared voice ingest: unanswered call recorded | job_id=%s call_id=%s status=%s",
+                row.job_id, call_id, payload["call_status"])
+    return IngestOutcome("ingested", call_id=call_id, reasons=["unanswered_from_conversation"])
 
 
 def _log_started(log: dict) -> datetime | None:

@@ -130,6 +130,82 @@ def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple
     return "completed", ""
 
 
+# A call GHL placed that never connected (failed, busy, no answer) gets NO Voice AI call log: it exists only as a call
+# record in the contact's GHL conversation, with this status under meta.call.status (live check of 26 such calls,
+# 2026-12-04). Cora reads it there and records it the way it recorded Synthflow's unanswered calls.
+UNANSWERED_CALL_STATUSES = {"failed": "failed", "busy": "busy", "no-answer": "no-answer",
+                            "canceled": "cancelled", "cancelled": "cancelled"}
+# Only a call record at least this old is trusted as final: a call that connected has its Voice AI log well before then.
+UNANSWERED_SETTLE = timedelta(minutes=10)
+UNANSWERED_ID_PREFIX = "ghlmsg-"
+
+
+def _message_time(msg: dict) -> datetime | None:
+    raw = str(msg.get("dateAdded") or msg.get("createdAt") or "")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _call_status(msg: dict) -> str:
+    call = (msg.get("meta") or {}).get("call") or {}
+    return str(call.get("status") or msg.get("status") or "").strip().lower()
+
+
+def find_unanswered_call(messages: list[dict], *, since: datetime, now: datetime,
+                         taken_ids: set[str] | frozenset[str] = frozenset()) -> dict | None:
+    """The FIRST outbound call record in the conversation made after `since` (the field write), when that call never
+    connected and is at least UNANSWERED_SETTLE old. None when the first call connected (its Voice AI log is the
+    result), is too recent, or there is no call. A record already attached to another handoff is skipped."""
+    floor = (since if since.tzinfo else since.replace(tzinfo=timezone.utc)) - CLOCK_SLACK
+    first: tuple[datetime, dict] | None = None
+    for msg in messages:
+        kind = str(msg.get("messageType") or msg.get("type") or "").upper()
+        mid = str(msg.get("id") or "")
+        when = _message_time(msg)
+        if ("CALL" not in kind or str(msg.get("direction") or "").lower() != "outbound" or not mid or when is None
+                or when < floor or UNANSWERED_ID_PREFIX + mid in taken_ids):
+            continue
+        if first is None or when < first[0]:
+            first = (when, msg)
+    if first is None or _call_status(first[1]) not in UNANSWERED_CALL_STATUSES:
+        return None
+    return first[1] if now - first[0] >= UNANSWERED_SETTLE else None
+
+
+def build_unanswered_payload(msg: dict, *, cora_contact_id: str, ghl_contact_id: str, reference: str,
+                             campaign_name: str = "New Lead", phone: str = "", lead_name: str = "") -> dict[str, Any]:
+    """A Synthflow-shaped payload for a call that never connected. Its status (failed / busy / no-answer / cancelled)
+    is one Cora's call processing records with no follow-up, exactly as it did for Synthflow."""
+    status = UNANSWERED_CALL_STATUSES[_call_status(msg)]
+    when = _message_time(msg)
+    payload: dict[str, Any] = {
+        "call_id": UNANSWERED_ID_PREFIX + str(msg.get("id")),
+        "contact_id": cora_contact_id,
+        "direction": "outbound",
+        "call_status": status,
+        "status": status,
+        "end_call_reason": "",
+        "transcript": "",
+        "duration": 0,
+        "duration_seconds": 0,
+        "start_time": when.isoformat() if when else "",
+        "lead_name": lead_name,
+        "Agent": COLD_AGENT_LABEL if is_cold_lead_campaign(campaign_name) else AGENT_LABEL,
+        "campaign_name": campaign_name,
+        "summary": "",
+        "dialer": DIALER,
+        "ghl_contact_id": ghl_contact_id,
+        "handoff_reference": reference,
+        "ghl_result_source": "conversation",
+    }
+    if phone:
+        payload["phone_number_to"] = phone
+    return payload
+
+
 def build_call_payload(log: dict, *, cora_contact_id: str, ghl_contact_id: str, reference: str,
                        campaign_name: str = "New Lead", outcome: dict[str, Any] | None = None, phone: str = "",
                        lead_name: str = "") -> dict[str, Any]:

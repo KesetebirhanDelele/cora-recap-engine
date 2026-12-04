@@ -8,6 +8,7 @@ app/services/shared_voice_ingest.py; this is lifecycle plumbing only.
 from __future__ import annotations
 
 import logging
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 
 from app.config import get_settings
@@ -46,10 +47,19 @@ def ingest_shared_voice_call_job(job_id: str) -> None:
         if not agent_id:
             logger.warning("ingest_shared_voice_call: GHL_SHARED_VOICE_AGENT_ID is not set, accepting any agent's call log")
 
+        conv_key = (getattr(settings, "ghl_conversations_api_key", None) or "").strip()
+        if not conv_key:
+            logger.warning("ingest_shared_voice_call: GHL_CONVERSATIONS_API_KEY is not set, unanswered calls cannot be read")
+
         try:
-            with GHLClient(settings=settings) as client:
+            with ExitStack() as stack:
+                client = stack.enter_context(GHLClient(settings=settings))
+                # Unanswered calls live only in the conversation, which needs the conversations-scoped token.
+                conv_client = (stack.enter_context(GHLClient(settings=settings, api_key_override=conv_key))
+                               if conv_key else None)
                 outcome = ingest_handoff_result(
                     session, client, handoff_job_id, now=datetime.now(timezone.utc), attempt=attempt, agent_id=agent_id,
+                    conversations_client=conv_client,
                 )
             logger.info("ingest_shared_voice_call | handoff_job_id=%s attempt=%d outcome=%s reasons=%s",
                         handoff_job_id, attempt, outcome.status, outcome.reasons)

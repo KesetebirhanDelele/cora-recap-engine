@@ -473,3 +473,106 @@ def test_the_ghl_client_filters_call_logs_by_contact_only_when_asked():
     assert http.request.call_args.kwargs["params"] == {"locationId": "loc-1", "page": 1, "pageSize": 20, "contactId": GHL_ID}
     client.list_voice_call_logs()
     assert "contactId" not in http.request.call_args.kwargs["params"]
+
+
+# ── calls that never connected: read from the GHL conversation (Kes, 2026-12-04) ──────────────────────────────────
+
+def call_msg(mid="M1", when=T0 + timedelta(minutes=2), status="busy", direction="outbound", kind="TYPE_CALL"):
+    return {"id": mid, "messageType": kind, "direction": direction,
+            "dateAdded": when.isoformat().replace("+00:00", "Z"), "meta": {"call": {"status": status, "duration": 0}}}
+
+
+class FakeConversations:
+    def __init__(self, messages=None, error=None):
+        self.messages, self.error = list(messages or []), error
+
+    def get_conversations_by_contact(self, contact_id, limit=20):
+        if self.error:
+            raise self.error
+        return [{"id": "C1"}]
+
+    def get_conversation_messages(self, conversation_id, limit=20):
+        return self.messages
+
+
+LATER = T0 + timedelta(minutes=20)
+
+
+@pytest.mark.parametrize("status,expected", [("busy", "busy"), ("no-answer", "no-answer"), ("failed", "failed"),
+                                             ("canceled", "cancelled")])
+def test_an_unanswered_call_in_the_conversation_is_found(status, expected):
+    found = svr.find_unanswered_call([call_msg(status=status)], since=T0, now=LATER)
+    assert found["id"] == "M1"
+    p = svr.build_unanswered_payload(found, cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R",
+                                     campaign_name="Cold Lead", phone=CORA_ID)
+    assert p["call_id"] == "ghlmsg-M1" and p["call_status"] == expected and p["duration"] == 0
+    assert p["campaign_name"] == "Cold Lead" and p["Agent"] == svr.COLD_AGENT_LABEL and p["phone_number_to"] == CORA_ID
+
+
+def test_unanswered_statuses_are_recorded_with_no_follow_up_exactly_like_synthflow():
+    from app.worker.jobs.call_processing import _FAILED_STATUSES, normalize_synthflow_outcome
+
+    for status in ("busy", "no-answer", "failed", "canceled"):
+        p = svr.build_unanswered_payload(call_msg(status=status), cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
+        assert normalize_synthflow_outcome(p) in _FAILED_STATUSES
+
+
+def test_a_call_record_younger_than_ten_minutes_is_not_trusted_yet():
+    assert svr.find_unanswered_call([call_msg()], since=T0, now=T0 + timedelta(minutes=5)) is None
+
+
+def test_a_first_call_that_connected_is_left_to_the_voice_ai_log():
+    msgs = [call_msg("A", status="completed"), call_msg("B", when=T0 + timedelta(minutes=30), status="busy")]
+    assert svr.find_unanswered_call(msgs, since=T0, now=T0 + timedelta(hours=2)) is None
+
+
+def test_old_inbound_texts_and_taken_records_are_ignored():
+    msgs = [call_msg("old", when=T0 - timedelta(hours=1)), call_msg("in", direction="inbound"),
+            call_msg("sms", kind="TYPE_SMS"), call_msg("taken"), call_msg("M2", when=T0 + timedelta(minutes=3))]
+    found = svr.find_unanswered_call(msgs, since=T0, now=LATER, taken_ids={"ghlmsg-taken"})
+    assert found["id"] == "M2"
+
+
+def test_no_call_log_but_an_unanswered_call_is_recorded_once(session):
+    seed(session)
+    out = ing.ingest_handoff_result(session, FakeGhl([]), "job-1", now=LATER, agent_id=AGENT,
+                                    conversations_client=FakeConversations([call_msg()]))
+    assert out.status == "ingested" and out.call_id == "ghlmsg-M1"
+    assert row(session).ghl_call_id == "ghlmsg-M1" and row(session).error is None
+    (job,) = jobs(session, "process_call_event")
+    assert job.payload_json["call_status"] == "busy" and job.payload_json["contact_id"] == CORA_ID
+    again = ing.ingest_handoff_result(session, FakeGhl([]), "job-1", now=LATER, agent_id=AGENT,
+                                      conversations_client=FakeConversations([call_msg()]))
+    assert again.status == "already" and len(jobs(session, "process_call_event")) == 1
+
+
+def test_a_voice_ai_log_wins_over_the_conversation(session):
+    seed(session)
+    out = ing.ingest_handoff_result(session, FakeGhl([log()]), "job-1", now=LATER, agent_id=AGENT,
+                                    conversations_client=FakeConversations([call_msg()]))
+    assert out.call_id == "L1"
+
+
+@pytest.mark.parametrize("conv", [None, FakeConversations(error=GHLError("no", status_code=401)), FakeConversations([])])
+def test_without_a_readable_unanswered_call_the_reader_keeps_waiting(session, conv):
+    seed(session)
+    out = ing.ingest_handoff_result(session, FakeGhl([]), "job-1", now=LATER, agent_id=AGENT, conversations_client=conv)
+    assert out.status == "waiting" and out.reasons == ["no_call_log_yet"] and jobs(session, "process_call_event") == []
+
+
+def test_the_job_reads_the_conversation_with_the_conversations_token(session):
+    from app.worker.jobs import shared_voice_jobs as sj
+
+    job = MagicMock(id="rj", payload_json={"handoff_job_id": "job-1", "attempt": 0})
+    cm = MagicMock()
+    cm.__enter__ = MagicMock(return_value=session)
+    cm.__exit__ = MagicMock(return_value=False)
+    settings = SimpleNamespace(ghl_shared_voice_agent_id=AGENT, ghl_conversations_api_key="conv-token")
+    with patch.object(sj, "get_settings", return_value=settings), patch.object(sj, "get_worker_id", return_value="w"), \
+         patch.object(sj, "get_sync_session", return_value=cm), patch.object(sj, "claim_job", return_value=job), \
+         patch.object(sj, "mark_running"), patch.object(sj, "complete_job"), patch.object(sj, "create_exception"), \
+         patch("app.adapters.ghl.GHLClient") as client_cls, \
+         patch("app.services.shared_voice_ingest.ingest_handoff_result", return_value=ing.IngestOutcome("ingested")) as ingest:
+        sj.ingest_shared_voice_call_job("rj")
+    assert [c.kwargs.get("api_key_override") for c in client_cls.call_args_list] == [None, "conv-token"]
+    assert ingest.call_args.kwargs["conversations_client"] is not None
