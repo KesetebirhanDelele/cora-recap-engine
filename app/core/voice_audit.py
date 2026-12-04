@@ -6,7 +6,9 @@ GHL's AI Receptionist (a Voice AI agent) talks to callers without Cora seeing it
 violation; the agent offering, pricing or confirming a retired course, saying "free", or making an employment claim is.
 
 Same word list and exemptions as texts / emails (app/core/offer.py), plus the SPOKEN form of the approved sign-up link
-("training dot colaberry dot com slash start dash free"), because a transcript writes what was said aloud.
+("training dot colaberry dot com slash start dash free"), because a transcript writes what was said aloud. The link's path
+alone ("slash start dash free", or "start dash free" opening an agent turn when the address was cut between turns) is the
+same link and is not flagged either (Kes, 2026-12-04). The word "free" anywhere else is.
 """
 from __future__ import annotations
 
@@ -50,8 +52,16 @@ def bot_turns(raw: str | None) -> list[str]:
     return [txt for who, txt in parse_transcript(raw) if who == "bot" and txt]
 
 
+# The path of the same link when the domain is not said in the same breath (Kes, 2026-12-04: the web address is never a
+# violation). Real shared agent calls cut the address between two agent turns ("...slash" / "start dash free.") or said only
+# "slash start-free". Exempt only after "slash" or "/", or at the very start of an agent turn; "start free" without a dash
+# or hyphen is the word "free" and stays flagged, and so does a longer path such as "start dash free dash trial".
+_SPOKEN_LINK_PATH = re.compile(
+    r"(?i)(?:(?:slash|/)\s*|^\W*)start\s*(?:dash|hyphen|-)\s*free(?![a-z0-9])(?!\s*(?:dash|hyphen|-))")
+
+
 def _scannable(text: str, brand_phrases: tuple[str, ...]) -> str:
-    return _SPOKEN_APPROVED_LINK.sub(" ", ca.strip_brand(text, brand_phrases))
+    return _SPOKEN_LINK_PATH.sub(" ", _SPOKEN_APPROVED_LINK.sub(" ", ca.strip_brand(text, brand_phrases)))
 
 
 @dataclass(frozen=True)

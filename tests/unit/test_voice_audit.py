@@ -56,9 +56,28 @@ def test_caller_words_alone_are_never_a_violation():
     "Go to training dot colaberry dot com slash start dash free to begin.",
     "Go to training.colaberry.com/start-free to begin.",
     "Go to Training Dot Colaberry Dot Com Slash Start Hyphen Free.",
+    "You can sign up at training dot colaberry dot com slash start-free, with no payment needed.",   # real call, 2026-12-04
+    "It is our site, slash start dash free.",
 ])
 def test_the_approved_link_may_be_said_or_written(said):
     assert va.scan_call("bot:" + said, TERMS) is None
+
+
+def test_the_link_cut_between_two_agent_turns_is_not_flagged():
+    """Real shared agent call, 2026-12-04: the caller said "Okay." in the middle of the address."""
+    raw = "bot:Just visit training dot colaberry dot com slash\nhuman:Okay.\nbot:start dash free. If you have questions, ask."
+    assert va.scan_call(raw, TERMS) is None
+
+
+@pytest.mark.parametrize("raw", [
+    "bot:You can start free today, nothing to pay.",                                   # no dash: the word, not the link
+    "bot:Start free with the Explorer plan at training dot colaberry dot com.",
+    "bot:Okay.\nbot:I can start dash free dash trial for you.",                       # a longer path, not ours
+    "bot:The Explorer plan is completely free.",
+])
+def test_free_said_outside_the_link_is_still_flagged(raw):
+    f = va.scan_call(raw, TERMS)
+    assert f is not None and "free" in f.terms
 
 
 @pytest.mark.parametrize("said", [

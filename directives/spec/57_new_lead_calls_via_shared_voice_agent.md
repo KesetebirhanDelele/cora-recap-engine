@@ -161,6 +161,8 @@ Sources: web search on 2026-12-01 (GHL help centre pricing article and third-par
 ## 9. Evals
 Minimum set before C8: for each of criteria 2, 3, 4, 5, 9, 10, 11 at least one passing case and one negative case (a check blocks, the switch is off, a duplicate handoff, a late result, a failed transfer with and without a booked callback). Regression: the existing suites for outbound jobs, campaigns, attempt cap, transfer recovery and staff availability must still pass unchanged.
 
+**CORRECTION 2026-12-04 (Kes): no "free" in the call wording.** Five content alerts on 12-04 were real: the agent said "free" because Cora's own wording (call steps and facts, New Lead and Cold Lead) said "the free Explorer plan" and "(free start)". "Free" is banned (TWC advertising rule, same as texts and emails). Wording v2 (`c5-v2`, `cold-v2`) removes the word everywhere except inside the web address training.colaberry.com/start-free, which stays. A test blocks "free" outside the address. The voice audit exempts the spoken address (spec/35 addendum 2026-12-04).
+
 ## 10. Cold Lead switch (added 2026-12-03, Kes)
 
 Kes: calls are needed for the Cold Lead campaign, and each campaign must be switchable to GHL separately. Sections 1-9 were written for New Lead; this section extends the same mechanism to Cold Lead. Inbound stays on Synthflow.
