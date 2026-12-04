@@ -3626,3 +3626,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 
 ## 2026-12-04 - Approved for deploy: screener fix and "not interested" cool-off
 - Kes: "deploy". Final tests: 3241 passed, 131 skipped, 7 known earlier failures; opt-out and cool-off database tests passed on a temporary local database. Read-only preview on live data: of 206 people with a queued call, the new check stops 2 (wrong number / invalid).
+
+## 2026-12-04 - Deploy of 98e93ad (11:44 AM CT) broke web requests; hotfix approved
+- The rebuild pulled opentelemetry-api 1.46.0 (released 17:20 UTC, 11:20 AM CT): every api / dashboard-api request returned 500 (TypeError in get_logger). Workers unaffected. Reproduced locally; 1.45.1 works.
+- Fix: cap opentelemetry-api<1.46 in pyproject.toml. Kes approved commit and redeploy.
+- Open: requests received while down need checking (log saved on the server); dependencies are not locked, so any rebuild can pull a breaking release.

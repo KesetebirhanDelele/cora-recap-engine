@@ -9,6 +9,8 @@ description = "Cora Outbound Recap Engine — replaces Zapier workflows with dur
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    # 1.46.0 (2026-12-04) breaks every request under fastapi 0.165: TypeError in get_logger()
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
