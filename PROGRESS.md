@@ -3631,3 +3631,12 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - The rebuild pulled opentelemetry-api 1.46.0 (released 17:20 UTC, 11:20 AM CT): every api / dashboard-api request returned 500 (TypeError in get_logger). Workers unaffected. Reproduced locally; 1.45.1 works.
 - Fix: cap opentelemetry-api<1.46 in pyproject.toml. Kes approved commit and redeploy.
 - Open: requests received while down need checking (log saved on the server); dependencies are not locked, so any rebuild can pull a breaking release.
+
+## 2026-12-04 - DEPLOYED: screener fix, "not interested" cool-off, and the hotfix (d91a4f6)
+- 11:44 AM CT first deploy (98e93ad). Backup: /root/backups/pre-not-interested-20261204-1143.sql.gz (244M, gzip test ok). Web requests failed until 12:42 PM CT (about 58 minutes).
+- 12:42 PM CT hotfix live: api, dashboard-api, public health and dashboard page 200; all services up; no failed, overdue or stuck jobs, no new exceptions; no 500s since restart. New screener rule reads the misread call as completed.
+- Lost while down: 82 campaign intake requests (78 Cold Lead, 4 New Lead) got an error. Request bodies are not logged; they need re-sending from GHL. Failed-request log on the server: /root/backups/api-500-window-20261204.log. No intake request had arrived in the 3 minutes after the restart.
+- Found, older than this deploy: delivery_sync hits "value too long for type character varying(12)" in the content audit, which aborts the transaction; the 12:42 run had 22 errors across 24 conversations and 0 replies. Seen in database logs from 11-20; today from 8:57 AM CT. Whether skipped replies are read later is NOT verified.
+- Not covered: the lead from the misread call is closed with GHL AI Campaign=No but has no "not interested" record, so the cool-off does not hold a GHL re-send for that one lead.
+- No live reply or new campaign entry has been observed going through the new code.
+- Open: lock dependency versions.
