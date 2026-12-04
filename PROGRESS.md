@@ -3689,3 +3689,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - One sentence, offer.FREE_WORD_RULE, now verbatim in: GHL shared agent call steps (c5-v3, cold-v3), Synthflow cold, warm and inbound scripts (which no longer say "free" outside the address; "at no cost" became "$0"), GHL texting prompt, the SMS and email writers, and the vm_sms_notice, vm_followup_generator, vm_content_generator and student_summary_generator families. Judges and classifiers left out on purpose (they write nothing a lead sees).
 - tests/unit/test_free_word_rule.py (22 checks) fails if any prompt loses the rule. Full suite 3276 passed, 133 skipped, the 7 known earlier failures; ruff app unchanged at 56.
 - Kes reports the GHL agent's own prompt updated in GHL (not read by Cora). Synthflow inbound agent: push with execution/update_synthflow_inbound_prompt.py at deploy.
+
+## 2026-12-04 - DEPLOYED: the "free" ban stated in every prompt (4dd2968, about 4:58 PM CT)
+- Backup first: /root/backups/pre-free-rule-20261204-2257.sql.gz (244M, gzip test ok). New image served /health 200 and built cold-v3 with the rule in the call steps before switching.
+- Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- Synthflow inbound agent (f98454c1) updated with Kes's go: dry run showed only the rule, "at no cost" -> "$0", and refreshed orientation / Open House dates (the live prompt still listed the past 12-03 Open House). --apply backed up the old prompt (/root/backups/synthflow-inbound-backup-20261204/), sent only the prompt, read it back: "prompt updated and verified; no other agent setting changed."
+- Newest GHL handoff after the switch: its call_script field carries the rule; call_facts has no "free" outside the address. One other 4:58 PM handoff's steps field lacked the rule (most likely written by the old worker during the switch minute; recheck in the next hourly report).
+- Kes reports the GHL agent's own prompt updated in GHL; Cora cannot read that prompt (GHL refuses agent reads with Cora's keys), so it is not verified here.
