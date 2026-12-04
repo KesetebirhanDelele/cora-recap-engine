@@ -3597,3 +3597,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Not done: records already misread are unchanged.
 - Added call-screener wording (the 43 s call at 7:50 PM, where the agent talked to a screener). Kes: "add the screener, then commit and deploy".
 - Day close (8:58 PM CT): 13 Cold Lead GHL handoffs, 8 with results, 5 (7:05-7:51 PM) with none and no error logged; 94 cold calls queued for 12-04 from 11:00 AM; no failed jobs or exceptions since 6 PM. New Lead dialer off (Kes: new leads are Explorers handled by Rose/Taiwo).
+
+## 2026-12-03 - Shared agent voicemail rule DEPLOYED (about 9:03 PM CT, merge 6ebebe6)
+- Tests before commit: 3220 passed, 117 skipped, 7 known earlier failures. All 10 real shared agent calls replayed: 9 read as voicemail, the one real conversation stays completed.
+- Backup first: /root/backups/pre-voicemail-20261204-0302.sql.gz (244M, gzip test ok).
+- Live checks 9:07 PM CT: all services up; api, dashboard-api, public health and page 200; 0 error lines; no failed jobs, exceptions or overdue jobs; new rule confirmed in a worker. Switches: cold = shared_voice_agent, new = off, shadow off, nothing paused.
+- Not verified: a new live GHL call read under the rule (none due until 11:00 AM CT 12-04). 5 handoffs from 7:05-7:51 PM still have no result; their readers are pending (next look 9:13 PM).
+- Not done: records misread before this deploy are unchanged.
