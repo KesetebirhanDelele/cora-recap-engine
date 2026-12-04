@@ -433,6 +433,54 @@ def test_enter_campaign_skips_cold_lead_when_cold_lead_campaign_paused(session):
     assert len(jobs) == 0
 
 
+# ---------------------------------------------------------------------------
+# New Lead switched Off (Kes, 2026-12-04): nothing is booked. Holding calls instead jammed the call spreader and
+# stalled Cold Lead calling.
+# ---------------------------------------------------------------------------
+
+def _mock_settings_dialer(value):
+    s = _mock_settings()
+    s.new_lead_dialer = value
+    return s
+
+
+def _audit_reasons(session, contact_id):
+    from app.models.audit import AuditLog
+
+    rows = session.scalars(select(AuditLog).where(AuditLog.entity_id == contact_id)).all()
+    return [(r.action, (r.context_json or {}).get("reason")) for r in rows]
+
+
+def test_new_lead_off_books_no_call_and_records_why(session):
+    lead = _make_lead(session, campaign_name=None)
+    enter_campaign(session, lead, "new_lead", settings=_mock_settings_dialer("off"))
+    session.refresh(lead)
+    assert lead.campaign_name is None
+    assert session.scalars(select(ScheduledJob).where(ScheduledJob.entity_id == lead.contact_id)).all() == []
+    assert ("campaign_entry_skipped", "new_lead_off") in _audit_reasons(session, lead.contact_id)
+
+
+def test_new_lead_off_does_not_stop_cold_lead_entry(session):
+    lead = _make_lead(session, campaign_name=None)
+    enter_campaign(session, lead, "cold_lead", settings=_mock_settings_dialer("off"))
+    session.refresh(lead)
+    assert lead.campaign_name == "Cold Lead"
+    jobs = session.scalars(select(ScheduledJob).where(
+        ScheduledJob.entity_id == lead.contact_id, ScheduledJob.job_type == "launch_outbound_call")).all()
+    assert len(jobs) == 1
+
+
+@pytest.mark.parametrize("dialer", ["synthflow", "shared_voice_agent"])
+def test_new_lead_switched_back_on_books_the_first_call_again(session, dialer):
+    lead = _make_lead(session, campaign_name=None)
+    enter_campaign(session, lead, "new_lead", settings=_mock_settings_dialer(dialer))
+    session.refresh(lead)
+    assert lead.campaign_name == "New Lead"
+    jobs = session.scalars(select(ScheduledJob).where(
+        ScheduledJob.entity_id == lead.contact_id, ScheduledJob.job_type == "launch_outbound_call")).all()
+    assert len(jobs) == 1
+
+
 def test_enter_campaign_new_lead_unaffected_by_cold_lead_campaign_pause(session):
     """New Lead entry must proceed normally while only Cold Lead is paused."""
     lead = _make_lead(session, campaign_name=None)

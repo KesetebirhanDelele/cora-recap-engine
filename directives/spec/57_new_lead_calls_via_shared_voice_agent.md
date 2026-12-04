@@ -29,7 +29,7 @@ One setting, `new_lead_dialer`, in `app_config`, editable on System Controls wit
 |---|---|
 | `synthflow` | Default. Today's behaviour, unchanged. |
 | `shared_voice_agent` | New Lead calls go through the shared voice agent. |
-| `off` | No New Lead call is placed by either system. |
+| `off` | New Lead is stopped: no New Lead call is booked and none is placed (changed 2026-12-04, see the correction below section 2). |
 
 - Read at dial time, once per job, in `launch_outbound_call_job`. Two places (changed from the first draft, 2026-12-02): the `off` hold sits next to the existing pause switches, BEFORE the checks that read GHL, so a held job costs no GHL lookups every 60 seconds; the choice of the shared agent (C3) happens AFTER every existing check, just before the place where `SynthflowClient` is called. Exactly one dialer is chosen per job; the choice is stored on the job's record.
 - The campaign is read the way the dial code reads it (payload first, then the lead's stored campaign), because voicemail retries and requeued jobs can lack `campaign_name` in the payload; otherwise `off` would miss them.
@@ -41,12 +41,18 @@ One setting, `new_lead_dialer`, in `app_config`, editable on System Controls wit
 - `off` holds the job (released to pending, retry in 60 seconds, as the existing pause does) so no lead is dropped. DECIDED by Kes, 2026-12-02: a call never expires, it has to be placed. A held New Lead job waits as long as needed, with no maximum age. Known consequence: switching back from `off` after a long hold makes all held jobs due at once. Each one re-runs every check at dial time (calling window, daily cap, attempt cap, do-not-call and the rest, verified in the job code), but whether the existing 75-second call spacing is kept for released jobs was NOT checked; verify before relying on it, and consider a release-rate limit if many jobs can pile up.
 - Because the GHL workflow stays published, ANY write to the four fields starts a call. Only Cora's request path may write them. Must: no other code, script or person writes these fields on a real lead (see 6).
 
+**CORRECTION 2026-12-04 (Kes): `off` stops New Lead, it no longer holds calls.** What happened: with New Lead off since 12-03, new leads kept being booked and every held call was put back in the queue every 60 seconds. The held calls bunched into the same 5-minute slots; the call-slot rebalancer (`slot_rebalancer.py`, unchanged since 2026-10-26) counts every pending call, so it kept pushing Cold Lead calls later. No Cold Lead call reached GHL from 13:30 to 14:31 Central on 12-04 (dry run: 105 Cold Lead calls would be moved with the 21 held New Lead calls present, 0 without). The 22 held New Lead calls were cancelled with Kes's approval (ids kept in `/root/backups/new-lead-cancelled-20261204*.txt` on the server). New rule, replacing "a held call never expires" FOR NEW LEAD:
+- `enter_campaign` books nothing for New Lead while `new_lead_dialer` is `off`; the lead is not moved into New Lead and an audit row `campaign_entry_skipped` with reason `new_lead_off` records why. No call means no texts or emails either (they follow from the call).
+- At dial time a New Lead call that still arrives (an older retry or follow-up) is CANCELLED with an audit row `new_lead_call_cancelled`, never held and never handed to a dialer. Removing the hold without this would have sent such calls to Synthflow (`_decide` returns `off`, which is not the shared agent, so the code fell through to the Synthflow path).
+- Switching New Lead back on books and dials new arrivals the normal way; leads that arrived while it was off are NOT called (no catch-up). With `shared_voice_agent` and an empty New Lead list, New Lead calls go to Synthflow (`ALLOWLIST_EMPTY_MEANS_EVERYONE = False`).
+- Cold Lead `off` is unchanged (still holds). Known edge: a Cold Lead person who re-engages is switched to New Lead (`apply_campaign_switch`); while New Lead is off, that person's later calls are cancelled (before this change they were held, so they were not called either).
+
 ## 3. Acceptance criteria
 | # | Behaviour | Proof (test to write) |
 |---|---|---|
 | 1 | Default and unknown values route to Synthflow; nothing changes for Cold Lead or Inbound | routing table test |
 | 2 | `shared_voice_agent`: a New Lead job that passes every check writes the four fields (facts last, unique reference), reads the value back, records the handoff, completes the job; Synthflow is not called | adapter test with a mock GHL |
-| 3 | `off`: no Synthflow call, no GHL field write; job is held | test |
+| 3 | `off`: no Synthflow call, no GHL field write; no call is booked at entry and a call that still arrives is cancelled (2026-12-04) | test |
 | 4 | Every existing check still runs first and still wins: do-not-call, spam-likely tag, call gate (DND, opt-out tags), escalation, attempt cap, student, Explorer, hours, holiday, daily cap, blocked numbers | one test per check, shared agent selected, assert no write |
 | 5 | A job is handed to GHL at most once even if the worker retries or two workers claim it (unique handoff record per job id; the write is skipped when a record exists) | concurrency/replay test |
 | 6 | Not allowlisted contact while the allowlist is non-empty: goes to Synthflow | test |

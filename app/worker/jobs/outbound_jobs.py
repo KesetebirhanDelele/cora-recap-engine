@@ -394,7 +394,24 @@ def _shared_agent_staff_block(session, settings) -> str:
     )
 
 
-_SHARED_AGENT_HOLD_SECONDS = 300   # GHL writes not live: wait and re-check (a short loop would spam the log)
+def _record_new_lead_off_cancel(session, job) -> None:
+    """Durable trace of a New Lead call cancelled because New Lead is off (the INFO log is not kept). Never raises."""
+    try:
+        import uuid
+
+        from app.models.audit import AuditLog
+
+        session.add(AuditLog(
+            id=str(uuid.uuid4()), entity_type="scheduled_job", entity_id=str(job.id),
+            action="new_lead_call_cancelled", operator_id="system",
+            context_json={"reason": "new_lead_off", "lead": str((job.payload_json or {}).get("contact_id") or job.entity_id)},
+            created_at=datetime.now(tz=timezone.utc)))
+        session.flush()
+    except Exception as exc:
+        logger.warning("launch_outbound_call_job: could not record the New Lead cancel: %s", exc)
+
+
+_SHARED_AGENT_HOLD_SECONDS = 300  # GHL writes not live: wait and re-check (a short loop would spam the log)
 
 
 def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phone, campaign_name, job_id) -> None:
@@ -550,6 +567,19 @@ def launch_outbound_call_job(job_id: str) -> None:
             _campaign = _p.get("campaign_name") or _lead_campaign_name(
                 session, _p.get("contact_id") or _p.get("phone_number", "")
             )
+            if _nld.campaign_key(_campaign) == _nld.NEW_LEAD and _nld.NEW_LEAD in _off:
+                # New Lead Off means the campaign is stopped (Kes, 2026-12-04): a New Lead call that still reaches
+                # here (a retry or follow-up booked earlier) is cancelled, never held. Held calls were re-timed every
+                # minute and jammed the call spreader, which stalled Cold Lead calls. Never falls through to a dialer.
+                from app.worker import claim as _claim
+                logger.info(
+                    "launch_outbound_call_job: New Lead is off — cancelling | campaign=%r job_id=%s",
+                    _campaign, job_id,
+                )
+                _claim.cancel_job(session, job.id)
+                _record_new_lead_off_cancel(session, job)
+                session.commit()
+                return
             if _nld.campaign_key(_campaign) in _off:
                 logger.info(
                     "launch_outbound_call_job: campaign dialer is off — releasing | "

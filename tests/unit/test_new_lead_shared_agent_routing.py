@@ -123,7 +123,7 @@ def _run(job, flags, handoff=None, *, handoff_raises=None, do_not_call=False, pr
         st.enter_context(patch.object(oj, "daily_cap_deferral", return_value=None))
         st.enter_context(patch.object(oj, "_availability_note", return_value=""))
         st.enter_context(patch.object(call_gate, "enabled", return_value=False))
-        st.enter_context(patch("app.worker.claim.cancel_job"))
+        m.cancel = st.enter_context(patch("app.worker.claim.cancel_job"))
         st.enter_context(patch("app.core.mode_flags.get_mode_flags", return_value=flags))
         st.enter_context(patch("app.core.escalation_guard.check_urgent_unresolved", return_value=None))
         st.enter_context(patch("app.core.attempt_cap.check_attempt_cap", return_value=None))
@@ -193,7 +193,8 @@ def test_off_beats_the_canary_list():
     m = _run(_job(), _flags(dialer="off"))
     m.handoff.assert_not_called()
     m.synthflow.assert_not_called()
-    m.release.assert_called_once()
+    m.release.assert_not_called()
+    m.cancel.assert_called_once()
 
 
 # ── what the job does with each outcome ────────────────────────────────────────

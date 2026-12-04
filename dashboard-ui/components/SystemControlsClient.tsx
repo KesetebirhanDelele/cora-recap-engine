@@ -385,7 +385,9 @@ export default function SystemControlsClient() {
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
               <p style={{ margin: 0, fontSize: "0.875rem", color: "#475569", lineHeight: 1.55 }}>
                 Chooses who places <strong>{campaign}</strong> outbound calls. <strong>Synthflow</strong> is today&apos;s dialer.{" "}
-                <strong>Off</strong> holds {campaign} calls: nothing is dropped, and held calls go out when you switch back.{" "}
+                {emptyMeansEveryone
+                  ? <><strong>Off</strong> holds {campaign} calls: nothing is dropped, and held calls go out when you switch back.{" "}</>
+                  : <><strong>Off</strong> stops {campaign}: no call is booked or placed, and calls already waiting are cancelled. Switching back on calls new arrivals only.{" "}</>}
                 <strong>GHL shared voice agent</strong> places the call through GHL, {emptyMeansEveryone
               ? <>for <strong>every {campaign}</strong>. If you enter a list below, only those leads go to GHL and the rest stay on Synthflow.</>
               : <>but only for the leads on this card&apos;s test list; every other {campaign} stays on Synthflow. With an empty list nobody goes to the shared agent yet.</>}{" "}
@@ -394,13 +396,17 @@ export default function SystemControlsClient() {
               <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
                 {([
                   { value: "synthflow", label: "Synthflow", danger: false,
-                    body: `${campaign} calls will be placed by Synthflow, as today. Calls held while the dialer was off will go out.` },
+                    body: emptyMeansEveryone
+                      ? `${campaign} calls will be placed by Synthflow, as today. Calls held while the dialer was off will go out.`
+                      : `${campaign} calls will be booked and placed by Synthflow for new arrivals. Leads that arrived while ${campaign} was off are not called.` },
                   { value: "shared_voice_agent", label: "GHL shared voice agent", danger: true,
                     body: emptyMeansEveryone
                       ? `EVERY ${campaign} call will be placed through GHL by the shared voice agent, to real leads (only the listed leads if a list is saved). GHL places calls 10 AM to 8 PM Central, one per person per day.`
                       : `${campaign} calls for the leads on the ${campaign} test list will be placed through GHL by the shared voice agent: Cora writes the call fields and a GHL workflow starts the call. Every other ${campaign} stays on Synthflow. With an empty test list nobody is sent to the shared agent.` },
                   { value: "off", label: "Off", danger: true,
-                    body: `No ${campaign} call will be placed by any dialer. ${campaign} calls are held, not dropped, and go out when you switch back. ${other} and Inbound continue unaffected.` },
+                    body: emptyMeansEveryone
+                      ? `No ${campaign} call will be placed by any dialer. ${campaign} calls are held, not dropped, and go out when you switch back. ${other} and Inbound continue unaffected.`
+                      : `${campaign} stops: new leads get no call booked, and any ${campaign} call still waiting is cancelled, not held. Switching back on calls new arrivals only. ${other} and Inbound continue unaffected.` },
                 ] as const).map(opt => {
                   const active = (flags[dialerKey] ?? "synthflow") === opt.value;
                   return (

@@ -209,8 +209,8 @@ def _flags(dialer: str, shadow: bool = True) -> SimpleNamespace:
     )
 
 
-def _run(job: MagicMock, flags: SimpleNamespace, stored_campaign: str | None = None):
-    """Run the job with every collaborator mocked. Returns (release, mark_running, session)."""
+def _run(job: MagicMock, flags: SimpleNamespace, stored_campaign: str | None = None, *, with_cancel: bool = False):
+    """Run the job with every collaborator mocked. Returns (release, mark_running, session), plus cancel when asked."""
     from app.worker.jobs import outbound_jobs as oj
 
     session = MagicMock()
@@ -227,29 +227,37 @@ def _run(job: MagicMock, flags: SimpleNamespace, stored_campaign: str | None = N
          patch.object(oj, "_lead_campaign_name", return_value=stored_campaign), \
          patch.object(oj, "_is_do_not_call", return_value=False), \
          patch("app.core.mode_flags.get_mode_flags", return_value=flags), \
-         patch("app.worker.shadow.log_shadow_action"):
+         patch("app.worker.shadow.log_shadow_action"),          patch("app.worker.claim.cancel_job", return_value=True) as cancel:
         oj.launch_outbound_call_job(job.id)
+    if with_cancel:
+        return release, mark_running, session, cancel
     return release, mark_running, session
 
 
-def test_off_holds_a_new_lead_job_and_places_nothing():
+def test_off_cancels_a_new_lead_job_never_holds_it_and_places_nothing():
+    """2026-12-04: held New Lead calls were re-timed every minute and jammed the call spreader (Cold Lead stalled)."""
     job = _job("New Lead")
-    release, mark_running, session = _run(job, _flags(OFF))
-    release.assert_called_once_with(session, job, defer_seconds=60)
+    release, mark_running, session, cancel = _run(job, _flags(OFF), with_cancel=True)
+    cancel.assert_called_once_with(session, job.id)
+    release.assert_not_called()
     mark_running.assert_not_called()
     session.commit.assert_called_once()
+    audit = [c.args[0] for c in session.add.call_args_list]
+    assert any(getattr(a, "action", "") == "new_lead_call_cancelled" for a in audit)
 
 
-def test_off_holds_a_job_whose_payload_has_no_campaign_when_the_lead_is_new_lead():
+def test_off_cancels_a_job_whose_payload_has_no_campaign_when_the_lead_is_new_lead():
     job = _job(None)
-    release, mark_running, _ = _run(job, _flags(OFF), stored_campaign="New Lead")
-    release.assert_called_once()
+    release, mark_running, session, cancel = _run(job, _flags(OFF), stored_campaign="New Lead", with_cancel=True)
+    cancel.assert_called_once_with(session, job.id)
+    release.assert_not_called()
     mark_running.assert_not_called()
 
 
 def test_off_does_not_touch_cold_lead():
     job = _job("Cold Lead")
-    release, mark_running, _ = _run(job, _flags(OFF))
+    release, mark_running, _, cancel = _run(job, _flags(OFF), with_cancel=True)
+    cancel.assert_not_called()
     release.assert_not_called()
     mark_running.assert_called_once()          # reached the normal flow (shadow mode ends it cleanly)
 
@@ -262,8 +270,10 @@ def test_off_does_not_touch_a_job_with_no_campaign_that_is_not_new_lead():
 
 
 def test_synthflow_setting_is_todays_behaviour_for_new_lead():
+    """Switching New Lead back on resumes dialing: nothing cancelled, nothing held."""
     job = _job("New Lead")
-    release, mark_running, _ = _run(job, _flags(SYNTHFLOW))
+    release, mark_running, _, cancel = _run(job, _flags(SYNTHFLOW), with_cancel=True)
+    cancel.assert_not_called()
     release.assert_not_called()
     mark_running.assert_called_once()
 

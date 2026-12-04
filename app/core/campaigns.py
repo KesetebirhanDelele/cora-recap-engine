@@ -140,6 +140,16 @@ def enter_campaign(
             )
             _record_skip(session, lead, campaign_name, "cold_lead_campaign_paused")
             return
+        # New Lead switched Off on the dashboard (Kes, 2026-12-04): book nothing. Holding calls instead jammed the
+        # call spreader and stalled Cold Lead calling. Switching New Lead back on books calls for new arrivals only.
+        from app.core import new_lead_dialer as _nld
+        if campaign_type == "new_lead" and getattr(flags, "new_lead_dialer", _nld.DEFAULT_DIALER) == _nld.OFF:
+            logger.info(
+                "enter_campaign: New Lead is off — skipping entry | contact_id=%s campaign=%s",
+                lead.contact_id, campaign_name,
+            )
+            _record_skip(session, lead, campaign_name, "new_lead_off")
+            return
 
     # ── Do-not-call guard ────────────────────────────────────────────────────
     # lead_state.do_not_call is set by handle_intent() from live-call
