@@ -3666,3 +3666,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Change (Kes: stop scheduling too, the campaign is not needed): New Lead Off books no call at entry (audit `campaign_entry_skipped`, reason `new_lead_off`) and a New Lead call that still reaches the dial step is cancelled (audit `new_lead_call_cancelled`), never held and never sent to Synthflow. Switching back on calls new arrivals only. Cold Lead Off unchanged (still holds). Replaces "a held call never expires" for New Lead. Dashboard New Lead Off wording updated; spec/57 correction added.
 - Tests: 149 passed in the changed files; full suite 3246 passed, 133 skipped, the 7 known earlier failures; ruff app unchanged at 56; dashboard type check clean.
 - Open: a re-engaged Cold Lead person is switched to New Lead, so while New Lead is off they are not called (same as under the hold). 14 older handoffs without results not traced.
+
+## 2026-12-04 - DEPLOYED: New Lead Off stops New Lead (8c4619d, about 3:32 PM CT)
+- Backup first: /root/backups/pre-new-lead-off-20261204-2131.sql.gz (244M, gzip test ok). Images built and the new api image served /health 200 before switching. The ssh session dropped during `up -d`; the switch had completed (all services up on 8c4619d).
+- Live at 3:53 PM CT: public health, dashboard page and dashboard-api 200; running code contains the change; 8 Cold Lead handoffs to GHL since the switch (latest 3:52); 0 New Lead calls waiting or booked; 0 overdue calls; 0 failed jobs; 0 new exceptions. No new lead arrived yet, so the entry skip (`new_lead_off`) and the dial-time cancel have not been seen live.
+- One GHL contact-search timeout in a dashboard-api background lookup (GHL slow; all dashboard endpoints 200); not related to this change.
