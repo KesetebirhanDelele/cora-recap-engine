@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 # Copy project metadata first for layer caching
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 
 # Copy source
 COPY app/ ./app/
@@ -19,6 +19,6 @@ COPY docs/ ./docs/
 COPY alembic.ini ./
 
 # Install the package and all runtime dependencies
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -c constraints.txt -e .
 
 EXPOSE 8000

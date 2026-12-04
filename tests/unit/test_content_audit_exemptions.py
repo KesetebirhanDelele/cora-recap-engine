@@ -346,7 +346,7 @@ def test_internal_domain_config_parsing():
 
 def test_recap_email_to_a_staff_contact_is_recorded_as_internal_not_flagged_and_skips_the_judge():
     events, calls = _run(RECAP, channel="email", contact_email="aleem@colaberry.com")
-    assert [e["kind"] for e in events] == ["content_internal"] and "power bi" in events[0]["detail"]["terms"]
+    assert [e["kind"] for e in events] == ["content_int"] and "power bi" in events[0]["detail"]["terms"]
     assert calls == []
 
 
@@ -378,7 +378,7 @@ def test_empty_config_disables_the_staff_exemption():
 
 def test_config_can_replace_the_internal_domain_list():
     events, _ = _run(RECAP, channel="email", contact_email="x@partner.org", config={"audit_internal_email_domains": "partner.org"})
-    assert [e["kind"] for e in events] == ["content_internal"]
+    assert [e["kind"] for e in events] == ["content_int"]
     events, _ = _run(RECAP, channel="email", contact_email="x@colaberry.com", config={"audit_internal_email_domains": "partner.org"})
     assert [e["kind"] for e in events] == ["content_flag"]
 
