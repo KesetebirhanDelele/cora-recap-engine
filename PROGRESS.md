@@ -3750,3 +3750,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 ## 2026-12-05 - Open House roll notice: Jackie removed (branch fix/open-house-roll-notice-no-jackie; approved for deploy)
 - Kes: the roll notice (open_house_date_rolled: date moved to the next Open House, old RSVP link cleared, set the new Eventbrite link) now goes to Kes (alert_email_to) and Ali only. Jackie's address is gone from app code (unused JACKIE constant removed).
 - Spec 32 updated. Tests: Open House roll, date-expiry and reminder 36 passed, 15 skipped (Postgres-only, skipped before too).
+
+## 2026-12-05 - DEPLOYED: Open House roll notice to Kes and Ali (86b6a09, about 10:17 AM CT Sat)
+- Backup first: /root/backups/pre-roll-notice-20261205-1616.sql.gz (245M, gzip test ok). New image checked with live settings before the switch: 2 roll recipients (Kes, Ali), Jackie not included.
+- Live: 13 services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- Next send: when the next Open House date passes and rolls (not observed yet).
