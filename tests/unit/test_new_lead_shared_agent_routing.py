@@ -271,3 +271,26 @@ def test_no_phone_number_reaches_the_exception_details():
     m2 = _run(_job(), _flags(), handoff_raises=ValueError(f"bad {PHONE}"))
     assert PHONE not in str(m2.exception.call_args.kwargs["context"])
     assert PHONE not in str(m2.fail.call_args)
+
+
+def test_a_number_ghl_cannot_dial_is_cancelled_with_its_reason_and_no_alert():
+    """Kes 2026-12-04: GHL refuses Canadian and invalid numbers without a trace Cora can read. One cause, many leads:
+    recorded per call, never an alert per call."""
+    from app.worker.jobs import outbound_jobs as oj
+
+    with patch.object(oj, "_cancel_running_job") as cancel, patch.object(oj, "_record_not_dialable") as record:
+        m = _run(_job(), _flags(), HandoffResult("not_dialable", contact_id="gid",
+                                                 reasons=["phone_outside_callable_countries:CA"]))
+    cancel.assert_called_once()
+    assert record.call_args.args[3] == ["phone_outside_callable_countries:CA"]
+    m.exception.assert_not_called()
+    m.fail.assert_not_called()
+    m.complete.assert_not_called()
+    m.release.assert_not_called()
+    assert m.error is None
+
+
+def test_the_handoff_is_told_which_countries_ghl_may_call():
+    m = _run(_job(), _flags())
+    regions = m.handoff.call_args.kwargs["callable_regions"]
+    assert isinstance(regions, frozenset) and "US" in regions

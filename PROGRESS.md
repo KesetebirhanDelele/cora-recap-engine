@@ -3709,3 +3709,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-unanswered-20261204-2345.sql.gz (244M, gzip test ok). New image checked before the switch: the new rule and the reader's conversation input present.
 - Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks in the first 10 minutes.
 - Right after the switch: 0 calls recorded from conversations, 32 handoffs waiting (expected: each waiting handoff is read again on its own schedule, up to an hour apart). Confirmation of the 26 being recorded follows in the next note or hourly report.
+
+## 2026-12-04 - Numbers GHL cannot dial are never handed over (branch fix/skip-numbers-ghl-cannot-dial; approved for deploy)
+- Found: 4 handoffs had no call at all in GHL. Kes's GHL execution logs: "Contact has invalid phone number" and "Cross-country calling not allowed. Caller country: US, Contact country: CA" (3 Canadian area codes, 1 impossible area code). A refused call leaves nothing Cora can read; GHL's workflow-log API answers 403 "workflow API is not enabled for location" even after Kes added the workflows.logs scope.
+- Fix: inside the handoff, before any claim or write, Cora checks the number on the GHL contact with Google's phonenumbers library (new dependency, pinned 9.0.40). Invalid, or outside app_config shared_agent_callable_countries (default US), returns not_dialable: the running dial job is cancelled, an audit row shared_voice_not_dialable keeps the reason, no alert. Allowing Canada later = set the config to "US,CA".
+- Tests: tests/unit/test_phone_region.py (23) and 2 dial-job checks; related suites 200 passed; full suite 3315 passed, 133 skipped, the 7 known earlier failures. Spec 57 note added.
+- Live dry run (read-only, throwaway container): handed to GHL 165 = 161 ok, 3 Canada, 1 invalid; waiting Cold Lead 173 = 167 ok, 4 Canada, 2 invalid; connected calls that would have been blocked: 0.
+- Known: Puerto Rico counts as outside the US (unverified how GHL treats it; none in current lists). No dashboard switch for the country setting yet.

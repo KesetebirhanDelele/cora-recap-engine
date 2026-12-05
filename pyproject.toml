@@ -25,6 +25,8 @@ dependencies = [
     "gspread>=6.0",
     "google-auth>=2.30",
     "alembic>=1.13",
+    # Phone country and validity check before a GHL call (GHL cannot dial outside the US, 2026-12-04)
+    "phonenumbers>=9.0",
 ]
 
 [project.optional-dependencies]

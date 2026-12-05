@@ -411,6 +411,38 @@ def _record_new_lead_off_cancel(session, job) -> None:
         logger.warning("launch_outbound_call_job: could not record the New Lead cancel: %s", exc)
 
 
+def _cancel_running_job(session, job) -> None:
+    """End this worker's own RUNNING job as 'cancelled' (claim.cancel_job only cancels pending or claimed jobs)."""
+    from sqlalchemy import update as _update
+
+    from app.models.scheduled_job import ScheduledJob as _SJ
+
+    session.execute(
+        _update(_SJ).where(_SJ.id == job.id, _SJ.status == "running")
+        .values(status="cancelled", version=job.version + 1, updated_at=datetime.now(tz=timezone.utc))
+    )
+    session.flush()
+
+
+def _record_not_dialable(session, job, campaign_name, reasons) -> None:
+    """Durable trace of a call not handed to GHL because GHL cannot dial the number (invalid, or outside the callable
+    countries). Reports count these rows. Never raises; never stores the number beyond Cora's own lead id."""
+    try:
+        import uuid
+
+        from app.models.audit import AuditLog
+
+        session.add(AuditLog(
+            id=str(uuid.uuid4()), entity_type="scheduled_job", entity_id=str(job.id),
+            action="shared_voice_not_dialable", operator_id="system",
+            context_json={"reasons": list(reasons), "campaign": campaign_name or "",
+                          "lead": str((job.payload_json or {}).get("contact_id") or job.entity_id)},
+            created_at=datetime.now(tz=timezone.utc)))
+        session.flush()
+    except Exception as exc:
+        logger.warning("launch_outbound_call_job: could not record the not-dialable call: %s", exc)
+
+
 _SHARED_AGENT_HOLD_SECONDS = 300  # GHL writes not live: wait and re-check (a short loop would spam the log)
 
 
@@ -453,7 +485,11 @@ def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phon
                 release_job_to_pending(session, job, defer_seconds=wait)
                 session.commit()
                 return
-            result = hand_off_call(session, client, flags, request)
+            from app.core.phone_region import DEFAULT_CALLABLE, parse_allowed
+
+            callable_regions = parse_allowed(
+                get_str("shared_agent_callable_countries", session, settings, DEFAULT_CALLABLE))
+            result = hand_off_call(session, client, flags, request, callable_regions=callable_regions)
     except Exception as exc:     # a bug or an unreadable setting must not lose the job silently
         logger.exception("launch_outbound_call_job: shared voice handoff crashed | job_id=%s", job_id)
         create_exception(
@@ -483,6 +519,13 @@ def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phon
         # GHL writes are not live, so this dialer cannot place the call. Not Synthflow: the operator chose the shared agent.
         logger.warning("launch_outbound_call_job: shared agent chosen but GHL writes are not live — holding | job_id=%s", job_id)
         release_job_to_pending(session, job, defer_seconds=_SHARED_AGENT_HOLD_SECONDS)
+    elif status == "not_dialable":
+        # GHL cannot dial this number (invalid, or outside the callable countries) and would refuse it without a trace
+        # Cora can read. Nothing was written to GHL. Cancelled with the reason recorded; no alert (one cause, many
+        # leads: Kes's one-alert-per-problem rule). Allowing a country later is the app_config setting
+        # shared_agent_callable_countries.
+        _cancel_running_job(session, job)
+        _record_not_dialable(session, job, campaign_name, result.reasons)
     elif status == "refused":
         # Retrying cannot help (no such contact, no phone, bad request): visible, not retried.
         create_exception(

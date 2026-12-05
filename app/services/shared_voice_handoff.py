@@ -29,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.ghl import GHLError
+from app.core.phone_region import INVALID, OUTSIDE, not_dialable_reason, parse_allowed
 from app.models.shared_voice_handoff import SharedVoiceHandoff
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,11 @@ PENDING_GRACE_SECONDS = 120
 STATUS_PENDING = "pending"
 STATUS_HANDED = "handed_to_ghl"
 STATUS_FAILED = "failed"
+STATUS_NOT_DIALABLE = "not_dialable"      # returned only: no row, nothing written (GHL cannot call the number)
+
+
+def is_not_dialable(reasons: list[str]) -> bool:
+    return any(r == INVALID or r.startswith(OUTSIDE) for r in reasons)
 
 
 @dataclass(frozen=True)
@@ -71,7 +77,7 @@ class HandoffRequest:
 
 @dataclass
 class HandoffResult:
-    # shadow | refused | in_progress | already_handed | handed_to_ghl | failed
+    # shadow | refused | not_dialable | in_progress | already_handed | handed_to_ghl | failed
     status: str
     reference: str = ""
     contact_id: str = ""
@@ -168,11 +174,13 @@ def hand_off_call(
     *,
     now: datetime | None = None,
     max_chars: int = MAX_FIELD_CHARS,
+    callable_regions: frozenset[str] | None = None,
 ) -> HandoffResult:
     """
     Write the four fields for one dial job, at most once. Commits the session at the claim and after the write (the claim
     must be visible to other workers BEFORE the GHL write). `client` is an app.adapters.ghl.GHLClient; `flags` is the
-    result of get_mode_flags (needs shadow_mode_enabled and ghl_writes_enabled).
+    result of get_mode_flags (needs shadow_mode_enabled and ghl_writes_enabled). `callable_regions`: the countries GHL
+    may call (default US only); a number outside them, or an invalid one, returns 'not_dialable' and writes nothing.
     """
     now = now or datetime.now(timezone.utc)
 
@@ -192,15 +200,20 @@ def hand_off_call(
     try:
         if existing is not None:
             return _resume(session, client, req, existing, now, max_chars)
-        return _fresh(session, client, req, now, max_chars)
+        return _fresh(session, client, req, now, max_chars,
+                      callable_regions if callable_regions is not None else parse_allowed(None))
     except (GHLError, ValueError) as exc:
         session.rollback()
         logger.warning("shared voice handoff error | job_id=%s code=%s", req.job_id, _error_code(exc))
         return HandoffResult("failed", reasons=[_error_code(exc)])
 
 
-def _fresh(session: Session, client: Any, req: HandoffRequest, now: datetime, max_chars: int) -> HandoffResult:
-    contact_id, problems = resolve_ghl_contact(client, req)
+def _fresh(session: Session, client: Any, req: HandoffRequest, now: datetime, max_chars: int,
+           callable_regions: frozenset[str]) -> HandoffResult:
+    contact_id, problems = resolve_ghl_contact(client, req, callable_regions)
+    if problems and is_not_dialable(problems):
+        # GHL would refuse this call before dialing and leave no trace Cora can read: never hand it over.
+        return HandoffResult(STATUS_NOT_DIALABLE, contact_id=contact_id, reasons=problems)
     if problems:
         return HandoffResult("refused", reasons=problems)
 
@@ -300,8 +313,12 @@ class _LiveFlags:
 _LIVE = _LiveFlags()
 
 
-def resolve_ghl_contact(client: Any, req: HandoffRequest) -> tuple[str, list[str]]:
-    """The GHL contact id this request means, verified to be reachable. Nothing is created in GHL."""
+def resolve_ghl_contact(client: Any, req: HandoffRequest,
+                        callable_regions: frozenset[str] | None = None) -> tuple[str, list[str]]:
+    """The GHL contact id this request means, verified to be reachable. Nothing is created in GHL.
+
+    With `callable_regions`, the number GHL would dial (the one on the contact) must also be one GHL can call: a valid
+    number in one of those regions. Otherwise the only problem returned is phone_region's code (spec/57, 2026-12-04)."""
     cid = req.contact_id.strip()
     phone_raw = req.phone.strip() or (cid if cid.startswith("+") else "")
     phone = normalize_phone(phone_raw) if phone_raw else None
@@ -322,6 +339,10 @@ def resolve_ghl_contact(client: Any, req: HandoffRequest) -> tuple[str, list[str
         return "", ["no_phone_number"]
     if phone and not _same_number(phone, on_file):
         return "", ["phone_mismatch"]
+    if callable_regions is not None:
+        why = not_dialable_reason(normalize_phone(on_file) or on_file, callable_regions)
+        if why:
+            return contact_id, [why]
     return contact_id, []
 
 
