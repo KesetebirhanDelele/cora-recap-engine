@@ -46,7 +46,7 @@ _LIVE_JOB_STATUSES = ("pending", "claimed", "running", "completed")
 
 @dataclass
 class IngestOutcome:
-    # ingested | already | waiting | gave_up | not_handed | missing_handoff
+    # ingested | already | waiting | gave_up | not_dialable | not_handed | missing_handoff
     status: str
     call_id: str = ""
     delay_seconds: int = 0                       # for 'waiting': how long until the next look
@@ -86,7 +86,7 @@ def ensure_ingest_job(session: Session, row: SharedVoiceHandoff, now: datetime |
 
 def ingest_handoff_result(
     session: Session, client, handoff_job_id: str, *, now: datetime | None = None, attempt: int = 0, agent_id: str = "",
-    conversations_client=None,
+    conversations_client=None, callable_regions: frozenset[str] | None = None,
 ) -> IngestOutcome:
     """Look for the call GHL made for this handoff and, if it is there, hand it to Cora's call processing.
 
@@ -124,6 +124,14 @@ def ingest_handoff_result(
         unanswered = _find_unanswered(conversations_client, row.contact_id, since=written, now=now, taken=taken)
         if unanswered is not None:
             return _record_unanswered(session, client, row, unanswered, now=now)
+        why = _not_dialable(session, row, callable_regions)
+        if why:
+            # GHL refuses such a number before dialing and leaves nothing to read (Kes, 2026-12-05): no result will
+            # ever come, so stop waiting now. Recorded on the row; no alert.
+            row.error, row.result_at = f"not_dialable:{why}"[:200], now
+            session.commit()
+            logger.info("shared voice ingest: number GHL cannot dial, not waiting | job_id=%s reason=%s", row.job_id, why)
+            return IngestOutcome("not_dialable", reasons=[why])
         if aged_out:
             return _give_up(session, row, "no_call_result_36h")
         return IngestOutcome("waiting", delay_seconds=next_delay_seconds(attempt), reasons=["no_call_log_yet"])
@@ -186,6 +194,19 @@ def _dial_context(session: Session, row: SharedVoiceHandoff) -> tuple[str, str]:
         cora_contact_id = row.contact_id
     campaign = str((cora_job.payload_json or {}).get("campaign_name") or "") if cora_job is not None else ""
     return cora_contact_id, campaign
+
+
+def _not_dialable(session: Session, row: SharedVoiceHandoff, callable_regions: frozenset[str] | None) -> str:
+    """The reason GHL cannot dial this handoff's number ('' when it can, or when the number is not known)."""
+    from app.core.phone_region import not_dialable_reason, parse_allowed
+
+    cora_job = session.get(ScheduledJob, row.job_id)
+    payload = (cora_job.payload_json or {}) if cora_job is not None else {}
+    phone = str(payload.get("phone_number") or "") or (
+        str(payload.get("contact_id") or "") if str(payload.get("contact_id") or "").startswith("+") else "")
+    if not phone:
+        return ""
+    return not_dialable_reason(phone, callable_regions if callable_regions is not None else parse_allowed(None))
 
 
 def _find_unanswered(conversations_client, ghl_contact_id: str, *, since: datetime, now: datetime,

@@ -411,6 +411,18 @@ def _record_new_lead_off_cancel(session, job) -> None:
         logger.warning("launch_outbound_call_job: could not record the New Lead cancel: %s", exc)
 
 
+def _campaign_days(campaign_name, settings, session) -> frozenset[int] | None:
+    """The days this campaign may call (Cold Lead: Monday to Friday), or None when unreadable (GHL's days then apply)."""
+    try:
+        from app.core.campaign_schedule import _get_window
+
+        days = _get_window(campaign_name or "", settings, session)[0]
+        return frozenset(int(d) for d in days) or None
+    except Exception as exc:  # noqa: BLE001 - never block a call on this; the campaign window check still runs
+        logger.warning("launch_outbound_call_job: campaign days unreadable: %s", type(exc).__name__)
+        return None
+
+
 def _cancel_running_job(session, job) -> None:
     """End this worker's own RUNNING job as 'cancelled' (claim.cancel_job only cancels pending or claimed jobs)."""
     from sqlalchemy import update as _update
@@ -475,7 +487,8 @@ def _hand_off_to_shared_agent(session, job, settings, flags, *, contact_id, phon
                 get_str("shared_agent_active_start_hour", session, settings, "10"),
                 get_str("shared_agent_active_end_hour", session, settings, "20"),
             )
-            pre = check_preflight(session, client, request, schedule)
+            pre = check_preflight(session, client, request, schedule,
+                                  campaign_days=_campaign_days(campaign_name, settings, session))
             if pre.action == "defer":
                 wait = max(60, int((pre.defer_until - datetime.now(tz=timezone.utc)).total_seconds()) + 1)
                 logger.info(

@@ -22,6 +22,18 @@ _CRASH_RETRY_SECONDS = 900
 _ALERT_ON_CRASH_ATTEMPTS = (3, 12)      # tell someone about a repeated crash, not on every retry
 
 
+def _callable_regions(session, settings) -> frozenset[str]:
+    """The countries GHL may call (app_config shared_agent_callable_countries; default US), as the dial job reads it."""
+    from app.core.phone_region import DEFAULT_CALLABLE, parse_allowed
+
+    try:
+        from app.core.app_config import get_str
+
+        return parse_allowed(get_str("shared_agent_callable_countries", session, settings, DEFAULT_CALLABLE))
+    except Exception:  # noqa: BLE001 - unreadable setting: the default (US only)
+        return parse_allowed(None)
+
+
 def ingest_shared_voice_call_job(job_id: str) -> None:
     from app.adapters.ghl import GHLClient
     from app.services.shared_voice_ingest import INGEST_JOB_TYPE, ingest_handoff_result
@@ -59,7 +71,7 @@ def ingest_shared_voice_call_job(job_id: str) -> None:
                                if conv_key else None)
                 outcome = ingest_handoff_result(
                     session, client, handoff_job_id, now=datetime.now(timezone.utc), attempt=attempt, agent_id=agent_id,
-                    conversations_client=conv_client,
+                    conversations_client=conv_client, callable_regions=_callable_regions(session, settings),
                 )
             logger.info("ingest_shared_voice_call | handoff_job_id=%s attempt=%d outcome=%s reasons=%s",
                         handoff_job_id, attempt, outcome.status, outcome.reasons)

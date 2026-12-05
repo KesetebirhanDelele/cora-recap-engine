@@ -18,7 +18,7 @@ write skips 2 and 3 as well but still honours 1.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -29,7 +29,9 @@ from app.core.shared_agent_schedule import (
     ONE_CALL_PER_CONTACT_HOURS,
     Schedule,
     blocked_until_from_logs,
+    next_day_open,
     next_open,
+    too_late_for_today,
 )
 from app.models.scheduled_job import ScheduledJob
 from app.models.shared_voice_handoff import SharedVoiceHandoff
@@ -60,8 +62,15 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 def check_preflight(
     session: Session, client, request: HandoffRequest, schedule: Schedule, *, now: datetime | None = None,
+    campaign_days: frozenset[int] | set[int] | None = None,
 ) -> Preflight:
+    """`campaign_days`: the days the campaign itself may call (Cold Lead: Monday to Friday). A held call only ever comes
+    back on a day that both GHL and the campaign allow, so a Friday-evening call goes to Monday, not Saturday."""
     now = now or datetime.now(timezone.utc)
+    if campaign_days:
+        both = frozenset(schedule.days) & frozenset(campaign_days)
+        if both:
+            schedule = replace(schedule, days=both)
 
     own = session.scalars(select(SharedVoiceHandoff).where(SharedVoiceHandoff.job_id == request.job_id)).first()
     if own is not None and own.status == "handed_to_ghl":
@@ -71,6 +80,11 @@ def check_preflight(
     opens = next_open(schedule, now)
     if opens is not None:
         return Preflight("defer", opens, "outside_ghl_window")
+
+    # 1b. Past the last handoff time (6:45 PM Central, for every call): GHL would ring it after 8 PM Eastern or hold it
+    #     until the next morning, weekends included. It goes to the next allowed window (Kes, 2026-12-05).
+    if too_late_for_today(schedule, now):
+        return Preflight("defer", next_day_open(schedule, now), "too_late_for_ghl_today")
 
     if own is not None:
         return GO                           # a retry of the SAME call is never blocked by its own earlier attempt

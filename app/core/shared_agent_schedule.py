@@ -104,6 +104,30 @@ def next_open(sched: Schedule, now: datetime) -> datetime | None:
     return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)) + timedelta(days=_LOOKAHEAD_DAYS)
 
 
+# GHL holds a call that would ring after 8 PM in the PERSON's time zone and rings it the next morning from 8 AM their
+# time, on any day, weekends included (2026-12-03 to 12-05: every Eastern number handed over after 7 PM Central rang at
+# 7:25-8:17 AM Central the next day). 8 PM Eastern is 7 PM Central, and GHL dials about 3 minutes after a handoff (8 at
+# most), so Kes's rule (2026-12-05) is one cutoff for EVERY call: no handoff at or after 6:45 PM Central. A call that
+# misses it goes to the next allowed window (Friday evening -> Monday 10 AM).
+LAST_HANDOFF_HOUR, LAST_HANDOFF_MINUTE = 18, 45
+
+
+def too_late_for_today(sched: Schedule, now: datetime) -> bool:
+    """True at or after the last handoff time (6:45 PM in the workflow's time zone, Central)."""
+    local = _local(now, sched)
+    return (local.hour, local.minute) >= (LAST_HANDOFF_HOUR, LAST_HANDOFF_MINUTE)
+
+
+def next_day_open(sched: Schedule, now: datetime) -> datetime:
+    """The opening of the window on the next enabled day AFTER today (Central), in UTC."""
+    local = _local(now, sched)
+    for offset in range(1, _LOOKAHEAD_DAYS + 1):
+        day = (local + timedelta(days=offset)).date()
+        if day.weekday() in sched.days:
+            return datetime(day.year, day.month, day.day, sched.start_hour, tzinfo=ZoneInfo(sched.tz)).astimezone(timezone.utc)
+    return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)) + timedelta(days=_LOOKAHEAD_DAYS)
+
+
 def blocked_until_from_logs(logs: list[dict], now: datetime, hours: int = ONE_CALL_PER_CONTACT_HOURS) -> datetime | None:
     """The moment GHL would let this contact be called again, from the contact's Voice AI call logs (any agent): the newest
     call inside the last `hours`, plus `hours`. None when there is no such call."""
