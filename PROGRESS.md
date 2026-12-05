@@ -3741,3 +3741,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Kes: the Eventbrite / RSVP-link reminder (day after each Open House) and the daily "no clear Open House date" alert go to his address only; Jackie removed. Recipients = alert_email_to only (on the server: one address, Kes).
 - Not changed: the Open House roll notice (open_house_date_rolled) still goes to Kes, Ali and Jackie.
 - Spec 32 recipients line updated. Tests: Open House reminder, roll and date-expiry 36 passed, 15 skipped (Postgres-only, skipped before too).
+
+## 2026-12-05 - DEPLOYED: Open House reminder to Kes only (21f328b, about 9:46 AM CT Sat)
+- Backup first: /root/backups/pre-oh-reminder-20261205-1545.sql.gz (245M, gzip test ok). New image checked before the switch with the live settings: 1 recipient, Jackie not included.
+- Live: 8 restarted services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- Next send: the day after the next Open House (not observed yet).
