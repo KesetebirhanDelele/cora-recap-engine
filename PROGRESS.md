@@ -3716,3 +3716,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Tests: tests/unit/test_phone_region.py (23) and 2 dial-job checks; related suites 200 passed; full suite 3315 passed, 133 skipped, the 7 known earlier failures. Spec 57 note added.
 - Live dry run (read-only, throwaway container): handed to GHL 165 = 161 ok, 3 Canada, 1 invalid; waiting Cold Lead 173 = 167 ok, 4 Canada, 2 invalid; connected calls that would have been blocked: 0.
 - Known: Puerto Rico counts as outside the US (unverified how GHL treats it; none in current lists). No dashboard switch for the country setting yet.
+
+## 2026-12-04 - DEPLOYED: numbers GHL cannot dial are never handed over (35eac2a, about 6:12 PM CT)
+- Backup first: /root/backups/pre-dialable-20261205-0011.sql.gz (244M, gzip test ok). New image checked before the switch: phonenumbers 9.0.40 installed; US ok, Canada and invalid numbers flagged.
+- Live: all services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- At deploy time: 0 calls skipped yet (the 4 Canadian and 2 invalid waiting calls had not come due). Unanswered-calls fix (4c2a93b) progress: 14 recorded from conversations so far (5 failed, 5 no-answer, 4 busy), backlog still being read.
+- Hourly report (session scratch script) now shows calls skipped for numbers GHL cannot dial, and unanswered calls recorded from conversations.
+- Open: the 4 already-handed no-call handoffs will still raise the 36-hour no-result warning (they were handed over before this fix); resolve those alerts when they appear.
