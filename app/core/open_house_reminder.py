@@ -1,7 +1,7 @@
 """
 Open House reminder + "no clear date" alert - pure logic, no I/O (Kes, 2026-11-10).
 
-One day after each Open House, Kes and Jackie get an email asking them to set up the Eventbrite page / RSVP link and the dashboard
+One day after each Open House, Kes (only, since 2026-12-05) gets an email asking to set up the Eventbrite page / RSVP link and the dashboard
 date for the NEXT Open House. If no clear Open House date is set, they get an alert (once a day, until it is fixed).
 
 The dates come from app.core.orientation.OPEN_HOUSES (the same list the voice prompts use), so the reminder and the prompts agree.

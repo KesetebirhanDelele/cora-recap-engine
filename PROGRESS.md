@@ -3736,3 +3736,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - With Kes's go: app_config cold_lead_active_end_hour 20 -> 19 (set_config_value, audit row, updated_by kes). Resolved, as operator kes with notes and audit rows: the shared_voice_no_result alert (Canadian number, Thu 7:15 PM handoff; resolved email sent by the normal path) and the calling_window_violation alert (6 early calls). After: 0 open exceptions, 0 open calling alerts.
 - Fix 2 seen live: the Fri 10:15 invalid-number handoff closed itself (not_dialable:phone_invalid). The two Canadian handoffs (Fri 10:20, 3:39 PM) close at their next look.
 - Still waiting at 9:27 AM Sat: two Friday-evening handoffs (7:00 PM Central-area number, 7:10 PM Eastern number) already inside GHL; GHL may still ring them today. If it does after the resolve, the calling-hours alert reopens by design (calls after the resolve).
+
+## 2026-12-05 - Open House reminder goes to Kes only (branch fix/open-house-reminder-kes-only; approved for deploy)
+- Kes: the Eventbrite / RSVP-link reminder (day after each Open House) and the daily "no clear Open House date" alert go to his address only; Jackie removed. Recipients = alert_email_to only (on the server: one address, Kes).
+- Not changed: the Open House roll notice (open_house_date_rolled) still goes to Kes, Ali and Jackie.
+- Spec 32 recipients line updated. Tests: Open House reminder, roll and date-expiry 36 passed, 15 skipped (Postgres-only, skipped before too).

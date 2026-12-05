@@ -59,7 +59,7 @@ def _now(y, m, d, h):                                      # Central wall time -
     return datetime(y, m, d, h, 0, tzinfo=ZoneInfo("America/Chicago"))
 
 
-def _run(now, setting="", claimed=None, fail=None, fails=None):
+def _run(now, setting="", claimed=None, fail=None, fails=None, to="kes@colaberry.com"):
     """fail: addresses whose send raises ('ALL' = every send raises). fails: failure counters, kept between runs like the database."""
     claimed = set() if claimed is None else claimed
     fails = {} if fails is None else fails
@@ -89,7 +89,7 @@ def _run(now, setting="", claimed=None, fail=None, fails=None):
         fails[key] = fails.get(key, 0) + 1
         return fails[key]
 
-    settings = NS(alert_email_to="kes@colaberry.com")
+    settings = NS(alert_email_to=to)
     with patch.object(svc, "_claim", claim), patch.object(svc, "_release", lambda s, k: claimed.discard(k)), \
             patch.object(svc, "_bump_failures", bump), \
             patch("app.core.app_config.get_str", return_value=setting), \
@@ -99,10 +99,10 @@ def _run(now, setting="", claimed=None, fail=None, fails=None):
     return done, sent, alerts, claimed, notices, exceptions, fails
 
 
-def test_reminder_goes_to_kes_and_jackie_once():
+def test_reminder_goes_to_kes_only_once():  # Jackie removed (Kes, 2026-12-05)
     done, sent, alerts, claimed, notices, exc, _ = _run(_now(2026, 11, 20, 9), setting="")
     assert done["reminder"] == "2026-11-19" and len(sent) == 1
-    assert sent[0][0] == ["kes@colaberry.com", "jackie@colaberry.com"]
+    assert sent[0][0] == ["kes@colaberry.com"]
     assert "December 3" in sent[0][1]
     assert alerts == [] and notices == [] and exc == []     # the reminder covers the blank setting that day
     done2, sent2, *_ = _run(_now(2026, 11, 20, 9), setting="", claimed=claimed)
@@ -117,7 +117,7 @@ def test_nothing_before_nine():
 def test_alert_when_no_clear_date_starts_the_day_after_the_reminder_and_repeats_daily():
     _, sent, alerts, claimed, *_ = _run(_now(2026, 11, 21, 9), setting="")
     assert len(alerts) == 1 and "No clear Open House date" in alerts[0]["message"]
-    assert alerts[0]["to_override"] == ["kes@colaberry.com", "jackie@colaberry.com"]
+    assert alerts[0]["to_override"] == ["kes@colaberry.com"]
     _, _, again, claimed, *_ = _run(_now(2026, 11, 21, 15), setting="", claimed=claimed)
     assert again == []                                     # once a day
     _, _, next_day, *_ = _run(_now(2026, 11, 22, 9), setting="", claimed=claimed)
@@ -130,11 +130,12 @@ def test_no_alert_when_the_date_is_clear():
 
 
 def test_one_bad_address_does_not_block_the_other_and_kes_is_told():
-    done, sent, _, claimed, notices, exc, _ = _run(_now(2026, 11, 20, 9), fail={"jackie@colaberry.com"})
+    done, sent, _, claimed, notices, exc, _ = _run(_now(2026, 11, 20, 9), fail={"ops@colaberry.com"},
+                                                   to="kes@colaberry.com, ops@colaberry.com")
     assert done["reminder"] == "2026-11-19"
     assert [s[0] for s in sent] == [["kes@colaberry.com"]]               # Kes still got it
-    assert len(exc) == 1 and "jackie@colaberry.com" in exc[0]["context"]["message"]
-    assert notices and "jackie@colaberry.com" in notices[0][2]
+    assert len(exc) == 1 and "ops@colaberry.com" in exc[0]["context"]["message"]
+    assert notices and "ops@colaberry.com" in notices[0][2]
     assert "open_house_reminder:2026-11-19" in claimed                    # no duplicate send later
 
 
@@ -163,5 +164,9 @@ def test_missing_alert_failure_is_reported_too():
 
 
 def test_recipients_are_not_duplicated():
-    assert svc.recipients(NS(alert_email_to="kes@colaberry.com, Jackie@colaberry.com")) == ["kes@colaberry.com", "Jackie@colaberry.com"]
-    assert svc.recipients(NS(alert_email_to=None)) == ["jackie@colaberry.com"]
+    assert svc.recipients(NS(alert_email_to="kes@colaberry.com, KES@colaberry.com")) == ["kes@colaberry.com"]
+    assert svc.recipients(NS(alert_email_to=None)) == []
+
+
+def test_jackie_is_never_added():  # Kes, 2026-12-05
+    assert svc.recipients(NS(alert_email_to="kes@colaberry.com")) == ["kes@colaberry.com"]

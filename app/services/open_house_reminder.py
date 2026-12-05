@@ -28,9 +28,9 @@ MAX_ATTEMPTS = 5          # one try per 60-second cycle; then stop retrying and 
 
 
 def recipients(settings: Any) -> list[str]:
-    """Kes (alert_email_to) plus Jackie, no duplicates."""
+    """Kes only (alert_email_to), no duplicates. Jackie was removed at Kes's request (2026-12-05)."""
     out: list[str] = []
-    for a in [*(getattr(settings, "alert_email_to", None) or "").split(","), rule.JACKIE]:
+    for a in (getattr(settings, "alert_email_to", None) or "").split(","):
         a = a.strip()
         if a and a.lower() not in [x.lower() for x in out]:
             out.append(a)
