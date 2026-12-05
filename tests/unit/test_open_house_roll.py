@@ -58,9 +58,10 @@ def test_date_text_matches_the_dashboard_format():
     assert date_expiry._long_date(date(2027, 1, 7)) == "January 7, 2027"
 
 
-def test_roll_email_goes_to_kes_ali_and_jackie_once_each():
-    s = SimpleNamespace(alert_email_to="kes@colaberry.com, JACKIE@colaberry.com")
-    assert date_expiry.roll_recipients(s) == ["kes@colaberry.com", "JACKIE@colaberry.com", "ali@colaberry.com"]
+def test_roll_email_goes_to_kes_and_ali_once_each_never_jackie():  # Jackie removed (Kes, 2026-12-05)
+    assert date_expiry.roll_recipients(SimpleNamespace(alert_email_to="kes@colaberry.com")) == ["kes@colaberry.com", "ali@colaberry.com"]
+    s = SimpleNamespace(alert_email_to="kes@colaberry.com, ALI@colaberry.com")
+    assert date_expiry.roll_recipients(s) == ["kes@colaberry.com", "ALI@colaberry.com"]
 
 
 # ---- date set but no RSVP link yet ------------------------------------------------------------------------------

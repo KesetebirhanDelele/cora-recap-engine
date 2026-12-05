@@ -3,7 +3,7 @@ Date expiry (spec/32).
 
 Once the next-class-start / next-open-house date has PASSED, the dashboard setting must never keep telling a lead a past date.
 Class start is cleared (set to ""). The Open House date ROLLS to the next one on the standing schedule (app/core/orientation.py,
-Kes 2026-11-20) and its RSVP link is cleared, because Eventbrite is one page per event and the old page is dead; Kes, Ali and Jackie
+Kes 2026-11-20) and its RSVP link is cleared, because Eventbrite is one page per event and the old page is dead; Kes and Ali
 get an email to set the new link. If no later Open House is on the schedule the date is cleared as before. Prompts
 then switch to inviting the lead to start free at https://training.colaberry.com/start-free
 (app/core/schedule_context.py) and the Wrong Date Monitor flags any dated
@@ -124,11 +124,11 @@ def _roll_open_house(session: Session, settings: Any, old_value: str, nxt, now: 
 
 
 def roll_recipients(settings: Any) -> list[str]:
-    """Kes (alert_email_to), Ali and Jackie, no duplicates."""
+    """Kes (alert_email_to) and Ali, no duplicates. Jackie removed at Kes's request (2026-12-05)."""
     from app.core import open_house_reminder as rule
 
     out: list[str] = []
-    for a in [*(getattr(settings, "alert_email_to", None) or "").split(","), rule.ALI, rule.JACKIE]:
+    for a in [*(getattr(settings, "alert_email_to", None) or "").split(","), rule.ALI]:
         a = a.strip()
         if a and a.lower() not in [x.lower() for x in out]:
             out.append(a)

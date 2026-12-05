@@ -206,7 +206,7 @@ def test_open_house_rolls_to_the_next_date_and_clears_the_old_link(session, sett
     roll_mail = [c for c in email.call_args_list if c.kwargs.get("alert_type") == "open_house_date_rolled"]
     assert len(roll_mail) == 1
     to = roll_mail[0].kwargs["to_override"]
-    assert "ali@colaberry.com" in to and "jackie@colaberry.com" in to
+    assert "ali@colaberry.com" in to and "jackie@colaberry.com" not in to
     assert "free" not in roll_mail[0].kwargs["message"].lower()
 
 

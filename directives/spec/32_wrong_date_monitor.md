@@ -95,7 +95,7 @@ Source of truth is **dashboard Settings** (`app_config.next_class_start`, `next_
 **Decisions (Kes, 2026-11-20).**
 1. Open House dates are generated from Ali's standing rule (1st and 3rd Thursday, 6:30 PM Central) from December 2026 through 2027 (`app/core/orientation.py`: `rule_open_houses`, `OPEN_HOUSES`; `CANCELLED_OPEN_HOUSES` drops one). After 2027 the list ends and the setting clears as before. Orientation already rolls by rule (first Monday) and is not a dashboard setting.
 2. `expire_past_dates` ROLLS `next_open_house_date` to the next scheduled date instead of clearing it, and CLEARS `live_open_house_link` (one Eventbrite page per event; the old page is dead). Audit action `config_rolled`. Class start is still cleared.
-3. An email (`open_house_date_rolled`) goes to Kes (alert_email_to), Ali and Jackie on every roll: set the new Eventbrite link in Settings; tell Kes if the event is cancelled or moved.
+3. An email (`open_house_date_rolled`) goes to Kes (alert_email_to) and Ali on every roll (Jackie removed at Kes's request, 2026-12-05): set the new Eventbrite link in Settings; tell Kes if the event is cancelled or moved.
 4. Date set but link empty: prompts say the RSVP link will be sent and forbid writing any link (`build_schedule_block`).
 5. The monitor (`_open_house_expectation`): a message sent BEFORE the setting last changed is judged against the Open House that was next on its send day. Messages sent after the change are judged against the setting as before. Real mistakes (naming a past event, skipping ahead) are still flagged.
 6. The "date cleared" staff email says "$0 (no card needed)", never the word free.
