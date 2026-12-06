@@ -3762,3 +3762,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Tests: 11 new cases in tests/unit/test_shared_voice_result.py (one existing test given a realistic 40-second duration); reader, late-call and handoff suites 169 passed; full suite 3347 passed, 133 skipped, the same 7 known earlier failures. Read-only dry run of the new reader on the live timed-out handoffs: 7:00 PM -> no-answer/dropped_at_pickup, 7:10 PM -> failed, Thursday Canadian handoff -> nothing (no call was made), as expected.
 - Spec 57: CORRECTION 2026-12-06 note.
 - Not done: the two Friday handoffs are not re-read (their reader stopped at 36 hours); recording them needs a one-off approved data step.
+
+## 2026-12-06 - DEPLOYED: GHL reader reads stuck "ringing" and dropped-at-pickup calls (07755c3, about 10:25 AM CT Sun)
+- Backup first: /root/backups/pre-reader-dropped-20261206-1622.sql.gz (245M, gzip test ok). New image checked before the switch: completed 1 s -> no-answer, ringing + failed -> failed, completed 6 s left alone.
+- Live: all 13 services running; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- With Kes's go, the two Friday-evening handoffs were re-read once through the normal reader (ingest_handoff_result on the new code; audit action shared_voice_result_recorded_late, operator kes): both ingested from the conversation, and process_call_event scheduled for each. Their 36-hour alerts were already resolved. After: 0 open exceptions, 0 active alerts.
+- Processed live: Fri 7:03 PM call -> no-answer, end reason dropped_at_pickup; Sat 9:10 AM call -> failed. Both Cold Lead, no follow-up, as designed.
