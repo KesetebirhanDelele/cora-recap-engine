@@ -477,9 +477,13 @@ def test_the_ghl_client_filters_call_logs_by_contact_only_when_asked():
 
 # ── calls that never connected: read from the GHL conversation (Kes, 2026-12-04) ──────────────────────────────────
 
-def call_msg(mid="M1", when=T0 + timedelta(minutes=2), status="busy", direction="outbound", kind="TYPE_CALL"):
-    return {"id": mid, "messageType": kind, "direction": direction,
-            "dateAdded": when.isoformat().replace("+00:00", "Z"), "meta": {"call": {"status": status, "duration": 0}}}
+def call_msg(mid="M1", when=T0 + timedelta(minutes=2), status="busy", direction="outbound", kind="TYPE_CALL",
+             duration=0, message_status=None):
+    msg = {"id": mid, "messageType": kind, "direction": direction,
+           "dateAdded": when.isoformat().replace("+00:00", "Z"), "meta": {"call": {"status": status, "duration": duration}}}
+    if message_status is not None:
+        msg["status"] = message_status
+    return msg
 
 
 class FakeConversations:
@@ -522,7 +526,7 @@ def test_a_call_record_younger_than_ten_minutes_is_not_trusted_yet():
 
 
 def test_a_first_call_that_connected_is_left_to_the_voice_ai_log():
-    msgs = [call_msg("A", status="completed"), call_msg("B", when=T0 + timedelta(minutes=30), status="busy")]
+    msgs = [call_msg("A", status="completed", duration=40), call_msg("B", when=T0 + timedelta(minutes=30), status="busy")]
     assert svr.find_unanswered_call(msgs, since=T0, now=T0 + timedelta(hours=2)) is None
 
 
@@ -576,3 +580,45 @@ def test_the_job_reads_the_conversation_with_the_conversations_token(session):
         sj.ingest_shared_voice_call_job("rj")
     assert [c.kwargs.get("api_key_override") for c in client_cls.call_args_list] == [None, "conv-token"]
     assert ingest.call_args.kwargs["conversations_client"] is not None
+
+
+# ── stuck "ringing" and calls dropped at pickup (Kes, 2026-12-06; live cases 2026-12-05) ────────────────────────────
+
+def test_a_call_stuck_on_ringing_uses_the_message_result():
+    msg = call_msg(status="ringing", message_status="failed")
+    found = svr.find_unanswered_call([msg], since=T0, now=LATER)
+    assert found["id"] == "M1"
+    p = svr.build_unanswered_payload(found, cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
+    assert p["call_status"] == "failed" and p["end_call_reason"] == ""
+
+
+def test_a_call_still_ringing_with_no_result_is_left_alone():
+    assert svr.find_unanswered_call([call_msg(status="ringing")], since=T0, now=T0 + timedelta(hours=3)) is None
+
+
+@pytest.mark.parametrize("secs", [0, 1, 3])
+def test_a_completed_call_of_three_seconds_or_less_is_recorded_as_dropped(secs):
+    found = svr.find_unanswered_call([call_msg(status="completed", duration=secs)], since=T0, now=T0 + timedelta(hours=2))
+    assert found["id"] == "M1"
+    p = svr.build_unanswered_payload(found, cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
+    assert p["call_status"] == "no-answer" and p["end_call_reason"] == svr.DROPPED_REASON
+
+
+def test_a_dropped_call_waits_an_hour_for_a_late_voice_ai_log():
+    msg = call_msg(status="completed", duration=1)
+    assert svr.find_unanswered_call([msg], since=T0, now=T0 + timedelta(minutes=50)) is None
+    assert svr.find_unanswered_call([msg], since=T0, now=T0 + timedelta(minutes=63)) is not None
+
+
+@pytest.mark.parametrize("secs", [4, 6, 45, None])
+def test_a_longer_or_unknown_completed_call_is_left_to_the_voice_ai_log(secs):
+    assert svr.find_unanswered_call([call_msg(status="completed", duration=secs)], since=T0,
+                                    now=T0 + timedelta(hours=3)) is None
+
+
+def test_a_dropped_call_is_recorded_with_no_follow_up():
+    from app.worker.jobs.call_processing import _FAILED_STATUSES, normalize_synthflow_outcome
+
+    p = svr.build_unanswered_payload(call_msg(status="completed", duration=1), cora_contact_id=CORA_ID,
+                                     ghl_contact_id=GHL_ID, reference="R")
+    assert normalize_synthflow_outcome(p) in _FAILED_STATUSES

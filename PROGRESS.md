@@ -3755,3 +3755,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-roll-notice-20261205-1616.sql.gz (245M, gzip test ok). New image checked with live settings before the switch: 2 roll recipients (Kes, Ali), Jackie not included.
 - Live: 13 services up; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
 - Next send: when the next Open House date passes and rolls (not observed yet).
+
+## 2026-12-06 - GHL result reader: stuck "ringing" and calls dropped at pickup (branch fix/ghl-reader-stuck-and-dropped-calls)
+- Found (Kes pasted two resolved shared_voice_no_result alerts, Sun 12-06): both Friday-evening handoffs WERE called by GHL. 7:00 PM handoff: called 7:03 PM, conversation record "completed", 1 second, no Voice AI log (picked up, dropped before the agent spoke). 7:10 PM handoff (Eastern number, held overnight): called Sat 9:10 AM, conversation record call status stuck on "ringing" while the message status is "failed". The reader recognised neither, so both waited 36 hours and warned. 2 of 203 handoffs.
+- Fix (app/core/shared_voice_result.py): a non-final call status (ringing, in-progress, initiated, queued, blank) falls back to the message's own status; a "completed" record of 3 seconds or less with no Voice AI log, at least 60 minutes old, is recorded as no-answer, end reason dropped_at_pickup (no follow-up, no alert). Threshold from live data: 60 of 60 calls that reached the agent showed 6+ seconds in the conversation record.
+- Tests: 11 new cases in tests/unit/test_shared_voice_result.py (one existing test given a realistic 40-second duration); reader, late-call and handoff suites 169 passed; full suite 3347 passed, 133 skipped, the same 7 known earlier failures. Read-only dry run of the new reader on the live timed-out handoffs: 7:00 PM -> no-answer/dropped_at_pickup, 7:10 PM -> failed, Thursday Canadian handoff -> nothing (no call was made), as expected.
+- Spec 57: CORRECTION 2026-12-06 note.
+- Not done: the two Friday handoffs are not re-read (their reader stopped at 36 hours); recording them needs a one-off approved data step.

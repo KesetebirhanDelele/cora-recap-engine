@@ -138,6 +138,16 @@ UNANSWERED_CALL_STATUSES = {"failed": "failed", "busy": "busy", "no-answer": "no
 # Only a call record at least this old is trusted as final: a call that connected has its Voice AI log well before then.
 UNANSWERED_SETTLE = timedelta(minutes=10)
 UNANSWERED_ID_PREFIX = "ghlmsg-"
+# meta.call.status can stay on a non-final value ("ringing") while the message itself says how the call ended
+# ("failed"): live case 2026-12-05. Then the message's own status is the result.
+NON_FINAL_CALL_STATUSES = frozenset({"", "ringing", "in-progress", "in_progress", "initiated", "queued"})
+# A call GHL marks "completed" that lasted only a moment and has NO Voice AI log was dropped at pickup: the voice agent
+# never spoke (live case 2026-12-05: 1 second). Recorded as no-answer. Every call that reached the voice agent showed
+# 6 seconds or more in its conversation record (60 of 60 checked, 2026-12-06), hence 3. Waits longer than other records,
+# so a late Voice AI log is never pre-empted.
+DROPPED_MAX_SECONDS = 3
+DROPPED_SETTLE = timedelta(minutes=60)
+DROPPED_REASON = "dropped_at_pickup"
 
 
 def _message_time(msg: dict) -> datetime | None:
@@ -151,14 +161,31 @@ def _message_time(msg: dict) -> datetime | None:
 
 def _call_status(msg: dict) -> str:
     call = (msg.get("meta") or {}).get("call") or {}
-    return str(call.get("status") or msg.get("status") or "").strip().lower()
+    status = str(call.get("status") or "").strip().lower()
+    if status in NON_FINAL_CALL_STATUSES:
+        status = str(msg.get("status") or "").strip().lower() or status
+    return status
+
+
+def _call_seconds(msg: dict) -> int | None:
+    try:
+        return int(((msg.get("meta") or {}).get("call") or {}).get("duration"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_dropped(msg: dict) -> bool:
+    """A 'completed' call record that lasted DROPPED_MAX_SECONDS or less (only meaningful when no Voice AI log exists)."""
+    secs = _call_seconds(msg)
+    return _call_status(msg) == "completed" and secs is not None and secs <= DROPPED_MAX_SECONDS
 
 
 def find_unanswered_call(messages: list[dict], *, since: datetime, now: datetime,
                          taken_ids: set[str] | frozenset[str] = frozenset()) -> dict | None:
     """The FIRST outbound call record in the conversation made after `since` (the field write), when that call never
-    connected and is at least UNANSWERED_SETTLE old. None when the first call connected (its Voice AI log is the
-    result), is too recent, or there is no call. A record already attached to another handoff is skipped."""
+    connected and is at least UNANSWERED_SETTLE old, or was dropped at pickup (see DROPPED_MAX_SECONDS) and is at least
+    DROPPED_SETTLE old. None when the first call connected (its Voice AI log is the result), is too recent, or there is
+    no call. A record already attached to another handoff is skipped."""
     floor = (since if since.tzinfo else since.replace(tzinfo=timezone.utc)) - CLOCK_SLACK
     first: tuple[datetime, dict] | None = None
     for msg in messages:
@@ -170,16 +197,21 @@ def find_unanswered_call(messages: list[dict], *, since: datetime, now: datetime
             continue
         if first is None or when < first[0]:
             first = (when, msg)
-    if first is None or _call_status(first[1]) not in UNANSWERED_CALL_STATUSES:
+    if first is None:
         return None
-    return first[1] if now - first[0] >= UNANSWERED_SETTLE else None
+    if _call_status(first[1]) in UNANSWERED_CALL_STATUSES:
+        return first[1] if now - first[0] >= UNANSWERED_SETTLE else None
+    if _is_dropped(first[1]):
+        return first[1] if now - first[0] >= DROPPED_SETTLE else None
+    return None
 
 
 def build_unanswered_payload(msg: dict, *, cora_contact_id: str, ghl_contact_id: str, reference: str,
                              campaign_name: str = "New Lead", phone: str = "", lead_name: str = "") -> dict[str, Any]:
     """A Synthflow-shaped payload for a call that never connected. Its status (failed / busy / no-answer / cancelled)
     is one Cora's call processing records with no follow-up, exactly as it did for Synthflow."""
-    status = UNANSWERED_CALL_STATUSES[_call_status(msg)]
+    dropped = _call_status(msg) not in UNANSWERED_CALL_STATUSES and _is_dropped(msg)
+    status = "no-answer" if dropped else UNANSWERED_CALL_STATUSES[_call_status(msg)]
     when = _message_time(msg)
     payload: dict[str, Any] = {
         "call_id": UNANSWERED_ID_PREFIX + str(msg.get("id")),
@@ -187,7 +219,7 @@ def build_unanswered_payload(msg: dict, *, cora_contact_id: str, ghl_contact_id:
         "direction": "outbound",
         "call_status": status,
         "status": status,
-        "end_call_reason": "",
+        "end_call_reason": DROPPED_REASON if dropped else "",
         "transcript": "",
         "duration": 0,
         "duration_seconds": 0,
