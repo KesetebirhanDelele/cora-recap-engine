@@ -3793,3 +3793,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Kes asked for an Explorer report on the dashboard. The existing /explorer-queue page now opens with: last 7 days (on the list, added, came off, staff calls, reached), is it running (switch, last run, next run, last send to Ali, open errors), who is waiting (never called by time on the list, stage, score band, callback hold), why people came off (7 days / all time), a 14-day trend, and rows of Ali's ranking not added (last run). Counts only. Older sections kept below.
 - Code: dashboard_metrics.get_explorer_queue_report / get_explorer_queue_health; /dashboard/explorer-queue returns them as report / health; ExplorerQueueReport.tsx. Spec 49: "Dashboard report" section.
 - Tests: 2 new in tests/unit/test_explorer_queue_dashboard.py; full suite 3389 passed, 133 skipped, the same 7 known failures; UI type check passes. Read-only run on live data: 47 on the list (30 never called), 15 added and 68 came off in 7 days, 36 staff calls, 7 reached; 174 listed since Nov 4, 127 came off (120 left Ali's ranking, 6 reached, 1 not interested).
+
+## 2026-12-08 - DEPLOYED: Explorer Call Queue report (efa220e, about 8:35 AM CT Tue)
+- Backup first: /root/backups/pre-explorer-report-20261208-1431.sql.gz (246M, gzip test ok). New image checked before the switch on live data (47 on the list, 15 added, 68 came off, 36 staff calls, 7 reached; 0 open errors).
+- Live: all 13 services running; /explorer-queue page 200; /dashboard/explorer-queue returns report and health with the same numbers; dashboard-api and public health 200; no tracebacks. The live frontend build contains the new report.
+- Not checked: the page as drawn in a browser (no browser here); Kes to look.
