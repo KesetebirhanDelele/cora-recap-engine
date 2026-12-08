@@ -3788,3 +3788,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - After: 0 false pickups left by the new rules; 142 audit rows; no new exceptions, no tracebacks. Week of 12-07 Cold Lead now 211 calls, 22 answered (10%), 146 voicemail (69%).
 - Retry call times: 80 today 9-11 AM CT (the 9 AM ones move to 10 AM by the window check), 45 Thu 12-10 7-8 AM CT (move to 10 AM the same way).
 - Not verified: the 13 GHL AI Campaign = No writes (no error raised; not read back from GHL).
+
+## 2026-12-08 - Explorer Call Queue page: report at the top (branch feat/explorer-queue-dashboard; approved for deploy)
+- Kes asked for an Explorer report on the dashboard. The existing /explorer-queue page now opens with: last 7 days (on the list, added, came off, staff calls, reached), is it running (switch, last run, next run, last send to Ali, open errors), who is waiting (never called by time on the list, stage, score band, callback hold), why people came off (7 days / all time), a 14-day trend, and rows of Ali's ranking not added (last run). Counts only. Older sections kept below.
+- Code: dashboard_metrics.get_explorer_queue_report / get_explorer_queue_health; /dashboard/explorer-queue returns them as report / health; ExplorerQueueReport.tsx. Spec 49: "Dashboard report" section.
+- Tests: 2 new in tests/unit/test_explorer_queue_dashboard.py; full suite 3389 passed, 133 skipped, the same 7 known failures; UI type check passes. Read-only run on live data: 47 on the list (30 never called), 15 added and 68 came off in 7 days, 36 staff calls, 7 reached; 174 listed since Nov 4, 127 came off (120 left Ali's ranking, 6 reached, 1 not interested).

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { fetchExplorerQueue } from "@/lib/api";
 import type { ExplorerQueueResponse, ExplorerQueueRun } from "@/types";
+import ExplorerQueueReport from "@/components/ExplorerQueueReport";
 
 const STATUS_COLOR: Record<string, string> = {
   completed: "#16a34a",
@@ -70,6 +71,16 @@ export default function ExplorerQueueClient() {
     ? data.ghl_writes_enabled ? "ON — writing to GHL" : "ON — GHL still in shadow mode (no writes)"
     : "OFF";
 
+  if (data.report) {
+    return (
+      <div>
+        <ExplorerQueueReport report={data.report} health={data.health} jobLine={sw}
+          lastRunAt={lastRun?.started_at ?? null} stale={stale && data.job_enabled} />
+        <Details data={data} lastRun={lastRun} />
+      </div>
+    );
+  }
+
   return (
     <div>
       <div style={{ display: "flex", gap: "0.75rem", marginBottom: "0.75rem" }}>
@@ -91,6 +102,14 @@ export default function ExplorerQueueClient() {
         </p>
       )}
 
+      <Details data={data} lastRun={lastRun} />
+    </div>
+  );
+}
+
+function Details({ data, lastRun }: { data: ExplorerQueueResponse; lastRun: ExplorerQueueRun | undefined }) {
+  return (
+    <>
       <h2 style={{ fontSize: "0.95rem", fontWeight: 700, color: "#1e293b", margin: "0 0 0.75rem" }}>Called at least once, still on the list</h2>
       {data.attempted.length === 0 ? (
         <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "1.25rem", textAlign: "center" as const, color: "#94a3b8", fontSize: "0.85rem", marginBottom: "1.25rem" }}>
@@ -166,6 +185,6 @@ export default function ExplorerQueueClient() {
           {data.runs.map((r) => <RunRow key={r.id} run={r} />)}
         </div>
       )}
-    </div>
+    </>
   );
 }

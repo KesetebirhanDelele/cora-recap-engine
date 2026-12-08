@@ -335,3 +335,20 @@ Requested by Kes. A row is sent only if the contact carries `ai-explorer` or `ai
 no longer has is left out. Any other tag-lookup failure fails the whole push (dashboard exception, success mark not
 moved, queue tagging skipped that cycle, as for any push failure). Someone tagged later is picked up by the 8-day
 re-send. The last-attempt rule of the Cora catch-up does not apply to this push.
+
+## Dashboard report (Kes, 2026-12-08)
+
+The Explorer Call Queue page (`/explorer-queue`) opens with a report, counts only (no names or numbers), from
+`dashboard_metrics.get_explorer_queue_report` and `get_explorer_queue_health`:
+
+1. Last 7 days: on the list now, added, came off, staff calls to people while on the list, reached.
+2. Is it running: job switch, last nightly run, next run, last successful send to Ali, open Explorer errors.
+3. Who is waiting: on the list and never called, by time on the list (under 7, 7-14, 14-28, over 28 days); stage;
+   score band; callback hold.
+4. Why people came off: by exit reason, last 7 days and all time.
+5. Last 14 days (Central days): added, came off, on the list at the end of each day.
+6. Not added from Ali's ranking, latest run: AI Campaign = Yes, no GHL contact, other sub-account, failed.
+
+"Called" = any staff call after the person was put on the list and while still on it. "Reached" uses the same rule
+that takes a person off the list (`human_answer_judge.reached_conditions`). The older sections (people called but not
+reached, rows we could not tag, recent runs) stay below the report. Tests: `tests/unit/test_explorer_queue_dashboard.py`.

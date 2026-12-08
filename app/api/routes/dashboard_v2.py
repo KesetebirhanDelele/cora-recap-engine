@@ -312,12 +312,15 @@ def get_explorer_queue(
     """
     from app.config import get_settings as _get_settings
     from app.core.mode_flags import get_mode_flags
+    from app.services.dashboard_metrics import get_explorer_queue_health, get_explorer_queue_report
     from app.services.dashboard_metrics import get_explorer_queue_summary as _get
 
     out = _get(session, limit=limit)
     flags = get_mode_flags(session, _get_settings())
     out["job_enabled"] = bool(flags.explorer_queue_tagging_enabled)
     out["ghl_writes_enabled"] = bool(flags.ghl_writes_enabled)
+    out["report"] = get_explorer_queue_report(session)
+    out["health"] = get_explorer_queue_health(session)
     return out
 
 

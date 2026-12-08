@@ -1780,6 +1780,158 @@ def get_explorer_queue_summary(session: Session, limit: int = 10, attempted_limi
     }
 
 
+_EXPLORER_AGE_BUCKETS = (("under_7d", 0, 7), ("7_14d", 7, 14), ("14_28d", 14, 28), ("over_28d", 28, None))
+
+
+def get_explorer_queue_report(session: Session, now: datetime | None = None, days: int = 14) -> dict[str, Any]:
+    """
+    Explorer call queue REPORT (Kes 2026-12-08): what happened this week, who is waiting, why people left, a daily
+    trend, and why rows of Ali's ranking were not put on the list. Counts only, no names or numbers.
+
+    "Called" = any staff call in staff_call_quality after the person was put on the list and while still on it.
+    "Reached" = the same rule that takes a person off the list (app.core.human_answer_judge.reached_conditions:
+    outbound, connected, a live person answered). Days are Central days. Empty tables give zeros.
+    """
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import and_, select
+
+    from app.core.human_answer_judge import reached_conditions
+    from app.models.explorer_queue import ExplorerQueueContact as C
+    from app.models.explorer_queue import ExplorerQueueRun as R
+    from app.models.staff_call_quality import StaffCallQuality as S
+
+    ct = ZoneInfo("America/Chicago")
+    now = now or datetime.now(tz=timezone.utc)
+
+    def _utc(v: datetime | None) -> datetime | None:
+        if v is None:
+            return None
+        return v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v.astimezone(timezone.utc)
+
+    now = _utc(now)
+    week_ago = now - timedelta(days=7)
+    contacts = session.execute(select(
+        C.ghl_contact_id, C.tagged_at, C.drained_at, C.exit_reason, C.callback_hold,
+        C.last_stage_tag, C.last_score_band_tag)).all()
+    rows = [(r.ghl_contact_id, _utc(r.tagged_at), _utc(r.drained_at), r.exit_reason, bool(r.callback_hold),
+             r.last_stage_tag, r.last_score_band_tag) for r in contacts]
+    ids = [r[0] for r in rows]
+
+    # Every staff call to anyone ever on the list, with whether it reached a person.
+    calls: dict[str, list[tuple[datetime, bool]]] = {}
+    if ids:
+        reached_expr = and_(*reached_conditions(S))
+        for cid, when, reached in session.execute(
+                select(S.ghl_contact_id, S.call_time, reached_expr).where(S.ghl_contact_id.in_(ids))).all():
+            calls.setdefault(cid, []).append((_utc(when), bool(reached)))
+
+    def _calls_while_listed(cid: str, tagged: datetime, drained: datetime | None,
+                            since: datetime | None = None) -> list[tuple[datetime, bool]]:
+        lo = max(tagged, since) if since else tagged
+        hi = drained or now
+        return [c for c in calls.get(cid, []) if c[0] is not None and lo < c[0] <= hi]
+
+    on_list = [r for r in rows if r[2] is None]
+    week_calls = [c for r in rows for c in _calls_while_listed(r[0], r[1], r[2], since=week_ago)]
+
+    def _bucket(tagged: datetime) -> str:
+        age = (now - tagged).days
+        for name, lo, hi in _EXPLORER_AGE_BUCKETS:
+            if age >= lo and (hi is None or age < hi):
+                return name
+        return "over_28d"
+
+    waiting = {name: {"on_list": 0, "never_called": 0} for name, _, _ in _EXPLORER_AGE_BUCKETS}
+    stage: dict[str, int] = {}
+    band: dict[str, int] = {}
+    for cid, tagged, _drained, _reason, _hold, st, bd in on_list:
+        b = waiting[_bucket(tagged)]
+        b["on_list"] += 1
+        if not _calls_while_listed(cid, tagged, None):
+            b["never_called"] += 1
+        stage_key = (st or "unknown").replace("ent-stage-", "")
+        band_key = (bd or "unknown").replace("ent-score-", "")
+        stage[stage_key] = stage.get(stage_key, 0) + 1
+        band[band_key] = band.get(band_key, 0) + 1
+
+    exits_week: dict[str, int] = {}
+    exits_all: dict[str, int] = {}
+    for _cid, _tagged, drained, reason, *_ in rows:
+        if drained is None:
+            continue
+        key = reason or "unknown"
+        exits_all[key] = exits_all.get(key, 0) + 1
+        if drained > week_ago:
+            exits_week[key] = exits_week.get(key, 0) + 1
+
+    # Daily trend, Central days, oldest first. List size = on the list at the end of that day (or now, for today).
+    today = now.astimezone(ct).date()
+    trend = []
+    for i in range(days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        start = datetime(d.year, d.month, d.day, tzinfo=ct).astimezone(timezone.utc)
+        end = min(start + timedelta(days=1), now)
+        trend.append({
+            "day": d.isoformat(),
+            "added": sum(1 for r in rows if start <= r[1] < end),
+            "left": sum(1 for r in rows if r[2] is not None and start <= r[2] < end),
+            "on_list": sum(1 for r in rows if r[1] < end and (r[2] is None or r[2] >= end)),
+        })
+
+    last_run = session.execute(select(R).order_by(R.started_at.desc()).limit(1)).scalars().first()
+    not_added = None
+    if last_run is not None:
+        not_added = {
+            "run_started_at": _utc(last_run.started_at).isoformat() if last_run.started_at else None,
+            "in_ranking": last_run.rows_fetched,
+            "ai_campaign_yes": last_run.skipped_ai_campaign,
+            "no_ghl_contact": last_run.skipped_no_ghl_url,
+            "other_subaccount": last_run.skipped_no_access,
+            "failed": last_run.contacts_failed,
+        }
+
+    return {
+        "week": {
+            "on_list": len(on_list),
+            "added": sum(1 for r in rows if r[1] > week_ago),
+            "left": sum(exits_week.values()),
+            "staff_calls": len(week_calls),
+            "reached": sum(1 for c in week_calls if c[1]),
+        },
+        "all_time": {
+            "ever_listed": len(rows),
+            "left": sum(exits_all.values()),
+            "first_listed": min((r[1] for r in rows), default=None).isoformat() if rows else None,
+        },
+        "waiting": {
+            "never_called": sum(v["never_called"] for v in waiting.values()),
+            "callback_hold": sum(1 for r in on_list if r[4]),
+            "by_age": waiting,
+            "by_stage": stage,
+            "by_band": band,
+        },
+        "exits": {"week": exits_week, "all_time": exits_all},
+        "trend": trend,
+        "not_added": not_added,
+    }
+
+
+def get_explorer_queue_health(session: Session) -> dict[str, Any]:
+    """Is the nightly job running: next scheduled run, last successful send to Ali, open Explorer exceptions."""
+    def _iso(v: Any) -> str | None:
+        return v.isoformat() if v is not None and hasattr(v, "isoformat") else (str(v) if v else None)
+
+    nxt = session.execute(text(
+        "SELECT run_at FROM scheduled_jobs WHERE job_type = 'explorer_queue_sync' AND status = 'pending' "
+        "ORDER BY run_at LIMIT 1")).scalar()
+    push = session.execute(text(
+        "SELECT value FROM app_config WHERE key = 'explorer_contact_activity_last_success_at'")).scalar()
+    open_exc = session.execute(text(
+        "SELECT COUNT(*) FROM exceptions WHERE status = 'open' AND type LIKE 'explorer%'")).scalar()
+    return {"next_run_at": _iso(nxt), "last_push_success_at": push or None, "open_exceptions": int(open_exc or 0)}
+
+
 # ── Recent Calls / Sales Queue ────────────────────────────────────────────────
 
 # Intent → base sales score (0-100).  Used to rank leads in the sales queue.

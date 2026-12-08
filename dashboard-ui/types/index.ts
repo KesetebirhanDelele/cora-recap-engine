@@ -606,9 +606,39 @@ export interface ExplorerQueueAttempted {
   tagged_at: string | null;
 }
 
+export interface ExplorerQueueReport {
+  week: { on_list: number; added: number; left: number; staff_calls: number; reached: number };
+  all_time: { ever_listed: number; left: number; first_listed: string | null };
+  waiting: {
+    never_called: number;
+    callback_hold: number;
+    by_age: Record<"under_7d" | "7_14d" | "14_28d" | "over_28d", { on_list: number; never_called: number }>;
+    by_stage: Record<string, number>;
+    by_band: Record<string, number>;
+  };
+  exits: { week: Record<string, number>; all_time: Record<string, number> };
+  trend: { day: string; added: number; left: number; on_list: number }[];
+  not_added: {
+    run_started_at: string | null;
+    in_ranking: number;
+    ai_campaign_yes: number;
+    no_ghl_contact: number;
+    other_subaccount: number;
+    failed: number;
+  } | null;
+}
+
+export interface ExplorerQueueHealth {
+  next_run_at: string | null;
+  last_push_success_at: string | null;
+  open_exceptions: number;
+}
+
 export interface ExplorerQueueResponse {
   job_enabled: boolean;
   ghl_writes_enabled: boolean;
+  report?: ExplorerQueueReport;
+  health?: ExplorerQueueHealth;
   queue: {
     in_queue: number;
     never_called: number;
