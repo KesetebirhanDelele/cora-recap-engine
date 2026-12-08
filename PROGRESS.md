@@ -3776,3 +3776,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Spec 57: CORRECTION 2026-12-08 note.
 - Not fixed: a name read out before "is not available", a recorded Bible verse, a reservations line, a business receptionist still read as answered.
 - Not done: the 142 past calls keep their old label and their leads stay cold until an approved repair (dry run next).
+
+## 2026-12-08 - DEPLOYED: GHL cut-off voicemail greetings are voicemail (5ea5ef3, about 7:45 AM CT Tue)
+- Backup first: /root/backups/pre-vm-fragments-20261208-1343.sql.gz (246M, gzip test ok). New image checked before the switch: "Four seven" 2 s -> voicemail, "Hello? Who is this?" -> completed, silent 65 s -> voicemail.
+- Live: all 13 services running; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
+- Repair dry run (read-only): 142 past GHL calls would be relabelled (12-03: 7, 12-04: 62, 12-05: 2, 12-07: 71), one per lead. 139 Cold Lead leads would get their missed voicemail step (82 first retry call in about 2 hours, 46 retry in 2 days, both with the missed-call text/email; 13 final step, campaign closed in GHL). Relabel only: 1 closed lead, 2 leads already finished, 1 New Lead lead (New Lead is off). Waiting for Kes's approval.
