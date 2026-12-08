@@ -80,7 +80,7 @@ def test_find_call_log_tolerates_bad_rows_and_a_naive_since():
     (None, 30, ("no-answer", "")),
     ("bot: Hi Kes, this is an AI assistant.", 4, ("voicemail", "voicemail")), # only the agent spoke, short: hung up on voicemail
     ("bot: Hi Sam, this is Colaberry's AI assistant. Am I speaking with Sam?", 25, ("voicemail", "voicemail")),
-    ("bot: Hi Sam, this is an AI assistant.", 26, ("completed", "")),
+    ("bot: Hi Sam, this is an AI assistant.", 26, ("voicemail", "voicemail")),   # silent at any length (2026-12-08)
     # shapes of real shared agent calls, 2026-12-03 (names and numbers replaced)
     ("human:Please try your \nbot:Hi Sam, this is \nhuman:call again later. Goodbye. \nbot:No \n", 5, ("voicemail", "voicemail")),
     ("bot:Hi Sam, this is \nhuman:Yet. Please try your call again later. Goodbye. \nbot:No problem \n", 5, ("voicemail", "voicemail")),
@@ -116,13 +116,56 @@ def test_find_call_log_tolerates_bad_rows_and_a_naive_since():
     ("bot:Hi Sam \nhuman:One. \n", 6, ("completed", "")),
     ("bot:Hi Sam \nhuman:Hi. This is Gus. \nbot:Sorry, wrong number. \nhuman:No, you dialed the correct number. \n", 27, ("completed", "")),
     ("bot:Hi Sam \nhuman:My number is five five five zero one zero zero, call me tomorrow. \n", 20, ("completed", "")),
-    ("bot: Hi Kes, this is an AI assistant.", 30, ("completed", "")),          # long silent call still goes to analysis
+    ("bot: Hi Kes, this is an AI assistant. A team member will follow up.", 65, ("voicemail", "voicemail")),  # talked into a mailbox
     ("plain text without speaker labels", 20, ("completed", "")),
     ("human: Please leave a message after the beep.", 12, ("voicemail", "voicemail")),
     ("human: I can't come to the phone right now.", 9, ("voicemail", "voicemail")),
 ])
 def test_classify_call(transcript, duration, expected):
     assert svr.classify_call(transcript, duration) == expected
+
+
+def _call(said: str) -> str:
+    """A shared agent transcript in which the person's side said `said` (the agent's lines interleave as in real calls)."""
+    return "bot:Hi Sam, this is \nhuman:" + said + " \nbot:Colaberry \n"
+
+
+# Real shapes, week of 2026-12-07 (names and numbers replaced): cut-off greetings the agent hung up on, all of which
+# were read as a person answering and the lead marked cold (spec/57 correction 2026-12-08).
+@pytest.mark.parametrize("said,duration", [
+    ("Four seven", 2), ("Five six nine", 3), ("Two zero five five", 3), ("For two one four five one six", 4),
+    ("Message for five five five zero one zero zero.", 6), ("Or six one eight six seven one three three eight one.", 6),
+    ("Message for Sam.", 4), ("Message for Sam Lee.", 2), ("Your message for", 2), ("a message.", 2),
+    ("me a message. Thank you.", 2), ("Not available. At the tone,", 3), ("To reach is not available.", 2),
+    ("Is not available.", 2), ("Reach is not available.", 2), ("You reached is not available.", 2),
+    ("I'm an AI assistant recording this call for the person you're trying to reach.", 5), ("zero six eight two six not available.", 5), ("Person is available.", 11),
+    ("get back to you as soon as possible.", 2), ("one one nine zero seven can't your call now.", 6),
+    ("That hasn't been set up yet. Goodbye.", 5), ("Sorry. I didn't make it to the phone.", 5),
+    ("Bye bye. After leaving a message, you can hang up or press pound for more options.", 7),
+    ("eight. To replay your message, press one.", 34), ("We are sorry. There is no one available to take your call.", 24),
+    ("Is available. Thanks, Sam. Please stay on the line. I'm sorry. This person is not available. "
+     "If you would like to leave an additional message,", 41),
+    ("your name and reason for calling. I'll see if this person is available. Thanks, Sam. Please stay on the line. "
+     "I'm sorry. This person is not available. If you would like to leave an additional message,", 48),
+])
+def test_cut_off_greetings_and_screeners_are_voicemail(said, duration):
+    assert svr.classify_call(_call(said), duration) == ("voicemail", "voicemail")
+
+
+# Real people from the same week: one sentence a person says keeps the call a conversation.
+@pytest.mark.parametrize("said,duration", [
+    ("See if this person is available. Thanks. Please stay on the line. Hello? Yes.", 31),
+    ("Thanks. Please stay on the line. Hello? Yeah. Who is this? Yes.", 48),
+    ("Is available. Thanks, Sam. Please stay on the line. Hello? Yes. I'm fine.", 60),
+    ("Yes. Yeah. Please. Sure.", 61), ("Who is this?", 70), ("Stop calling me anytime.", 21),
+    ("Yes. Speaking. I'm good. Can you please explain the course? In detail?", 93),
+    ("Person is available. Thanks. Please stay on the line. Hello? Why you doing that?", 109),
+    ("So I will call you later. Bye.", 11), ("Four seven, call me back on that.", 6),
+    ("Message for Sam? He is not here, who is this?", 8), ("Thanks, bye.", 3),
+])
+def test_a_person_among_screener_or_greeting_words_is_a_conversation(said, duration):
+    assert svr.classify_call(_call(said), duration) == ("completed", "")
+
 
 
 def test_a_long_real_conversation_that_mentions_a_message_is_not_voicemail():

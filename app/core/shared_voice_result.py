@@ -17,9 +17,9 @@ from app.core.intent_detection import human_text, is_voicemail_greeting, lead_wo
 from app.core.new_lead_dialer import is_cold_lead_campaign
 from app.core.shared_voice_actions import booked_executed_actions, parse_actions
 
-# The agent hangs up when it detects voicemail, often before the greeting says anything Cora can read. So a call this
-# short in which the person's side never speaks counts as voicemail (Kes, 2026-12-03).
-SILENT_VOICEMAIL_MAX_SECONDS = 25
+# The agent hangs up when it detects voicemail, often before the greeting says anything Cora can read, so a call in
+# which the person's side never speaks counts as voicemail (Kes, 2026-12-03). Since 2026-12-08 at any length: the
+# longer silent calls were the agent talking into a mailbox, not conversations.
 
 # Recordings and call screeners heard on real shared agent calls (2026-12-03) that no person says: a network "please try
 # your call again later" message, a screener's "will try to connect you", and a greeting that only reads a number out.
@@ -32,11 +32,28 @@ _MACHINE_MAX_CHARS = 120      # longer than this is a person talking, whatever w
 # person's side is screener wording, voicemail wording or screener filler. One other sentence means somebody came on.
 _CALL_SCREENER = re.compile(
     r"if\s+this\s+person\s+is\s+available|this\s+person\s+is\s+not\s+available|leave\s+an\s+additional\s+message|"
-    r"trying\s+to\s+reach\s+is\s+not\s+available", re.IGNORECASE)
+    r"trying\s+to\s+reach\s+is\s+not\s+available|recording\s+this\s+call\s+for\s+the\s+person", re.IGNORECASE)
 _SCREENER_FILLER = re.compile(
-    r"(?:i[’'\s]?m\s+)?sorry|please\s+(?:stay\s+on\s+the\s+line|hold(?:\s+on)?)|good\s*bye|bye|"
+    r"(?:i[’'\s]?m\s+|we\s+are\s+|we[’']re\s+)?sorry|please\s+(?:stay\s+on\s+the\s+line|hold(?:\s+on)?)|good\s*bye|bye(?:\s+bye)?|"
     r"(?:thanks|thank\s+you)(?:[\s,]+(?!no\b|yes\b|stop\b)[a-z’'\-]+)?", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.?!]+")
+
+# Cut-off greetings (real calls, week of 2026-12-07). The agent hangs up on voicemail within a second or two, so the
+# transcript holds only a scrap of the greeting: part of a number, "Message for <name>", "Not available. At the tone".
+# 78 of the week's 93 "answered" calls were such scraps, screeners or silence; each was analysed as a conversation and
+# the lead marked cold (spec/57 correction 2026-12-08). A sentence is judged on its own; see _all_machine.
+_NUM = r"(?:\d+|zero|oh|one|two|three|four|five|six|seven|eight|nine)"
+_NUMBERS_ONLY = re.compile(rf"(?:(?:your\s+)?message\s+for\s+|for\s+|or\s+)?{_NUM}(?:\W+{_NUM})*", re.IGNORECASE)
+_MACHINE_FRAGMENT = re.compile(
+    rf"(?:(?:{_NUM}\W+)+|(?:to\s+|you\s+)?reach(?:ed)?\s+|(?:this\s+)?person\s+)?(?:is\s+)?(?:not\s+)?available|"   # "Is available", "…six not available"
+    r"(?:your\s+)?message\s+for(?:\s+[\w’'\-]+){0,3}|(?:me\s+)?a\s+message|at\s+the\s+(?:tone|beep)",
+    re.IGNORECASE)
+_MACHINE_PHRASE = re.compile(
+    r"replay\s+your\s+message|after\s+leaving\s+a\s+message|press\s+(?:one|two|pound|star|\d)|"
+    r"no\s+one\s+(?:is\s+)?available\s+to\s+take\s+your\s+call|didn[’']?t\s+make\s+it\s+to\s+the\s+phone|"
+    r"hasn[’']?t\s+been\s+set\s+up|can[’']?t\s+(?:take\s+|answer\s+)?(?:\w+\s+)?your\s+call|"
+    r"get\s+back\s+to\s+you\s+as\s+soon\s+as|reason\s+for\s+calling", re.IGNORECASE)
+_ALL_MACHINE_MAX_CHARS = 400   # longer than this, only the screener rule may call it a machine
 # An automated payment line (real call, 2026-12-04). Voicemail only when that is the last sentence heard.
 _PAYMENT_LINE = re.compile(r"make\s+a\s+payment\s+using\s+(?:an|our)\s+automated\s+system\W*$", re.IGNORECASE)
 _PAYMENT_LINE_MAX_CHARS = 300
@@ -88,24 +105,36 @@ def find_call_log(logs: list[dict], *, since: datetime, taken_ids: set[str] | fr
     return best[1] if best else None
 
 
-def _only_screener(said: str) -> bool:
-    """True when nothing but a call screener (or the voicemail behind it) was heard."""
-    for sentence in _SENTENCE_END.split(said):
-        words = sentence.strip(" ,;:-")
-        if words and not (_CALL_SCREENER.search(words) or _MACHINE_MESSAGE.search(words) or is_voicemail_greeting(words)
-                          or _SCREENER_FILLER.fullmatch(words)):
-            return False
-    return True
+def _sentence_kind(words: str) -> str:
+    """'machine' (screener, greeting or recording wording), 'neutral' (filler, one lone number) or 'person'."""
+    if (_CALL_SCREENER.search(words) or _MACHINE_MESSAGE.search(words) or _MACHINE_PHRASE.search(words)
+            or is_voicemail_greeting(words) or _MACHINE_FRAGMENT.fullmatch(words)):
+        return "machine"
+    if _NUMBERS_ONLY.fullmatch(words):
+        return "machine" if len(re.findall(_NUM, words, re.IGNORECASE)) >= 2 else "neutral"
+    if _SCREENER_FILLER.fullmatch(words):
+        return "neutral"
+    return "person"
+
+
+def _all_machine(said: str) -> bool:
+    """True when nothing but a screener, greeting or recording was heard: every sentence is machine wording or filler,
+    and at least one is machine wording. One sentence a person would say ("Hello?", "Who is this?") means somebody
+    came on. A lone "One." or "Thanks, bye." stays a person."""
+    kinds = [_sentence_kind(w) for w in (s.strip(" ,;:-") for s in _SENTENCE_END.split(said)) if w]
+    return "machine" in kinds and "person" not in kinds
 
 
 def _is_machine_message(said: str) -> bool:
     if _CALL_SCREENER.search(said):       # first: a screener's own wording can look like a voicemail greeting
-        return _only_screener(said)
+        return _all_machine(said)
     if is_voicemail_greeting(said):
         return True
     if len(said) <= _PAYMENT_LINE_MAX_CHARS and _PAYMENT_LINE.search(said):
         return True
-    return len(said) <= _MACHINE_MAX_CHARS and bool(_MACHINE_MESSAGE.search(said) or _NUMBER_READBACK.fullmatch(said))
+    if len(said) <= _MACHINE_MAX_CHARS and bool(_MACHINE_MESSAGE.search(said) or _NUMBER_READBACK.fullmatch(said)):
+        return True
+    return len(said) <= _ALL_MACHINE_MAX_CHARS and _all_machine(said)
 
 
 def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple[str, str]:
@@ -117,14 +146,15 @@ def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple
     completed  -> everything else, including any short reply from a person -> call analysis
     """
     text = (transcript or "").strip()
-    dur = duration_seconds if isinstance(duration_seconds, int) else 0
     if not text:
         return "no-answer", ""
     if human_text(text) is None:          # no speaker labels: nothing to judge by
         return "completed", ""
     said = lead_words(text).strip()
     if not said:
-        return ("voicemail", "voicemail") if dur <= SILENT_VOICEMAIL_MAX_SECONDS else ("completed", "")
+        # Nobody spoke: the agent hung up on voicemail, or talked into a mailbox (8 silent calls of 42-67 s, week of
+        # 2026-12-07, none with a person). Never a conversation, whatever the length.
+        return "voicemail", "voicemail"
     if _is_machine_message(said):
         return "voicemail", "voicemail"
     return "completed", ""
