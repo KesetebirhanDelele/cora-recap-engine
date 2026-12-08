@@ -3781,3 +3781,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-vm-fragments-20261208-1343.sql.gz (246M, gzip test ok). New image checked before the switch: "Four seven" 2 s -> voicemail, "Hello? Who is this?" -> completed, silent 65 s -> voicemail.
 - Live: all 13 services running; public health, dashboard page and dashboard-api 200; no tracebacks after the switch.
 - Repair dry run (read-only): 142 past GHL calls would be relabelled (12-03: 7, 12-04: 62, 12-05: 2, 12-07: 71), one per lead. 139 Cold Lead leads would get their missed voicemail step (82 first retry call in about 2 hours, 46 retry in 2 days, both with the missed-call text/email; 13 final step, campaign closed in GHL). Relabel only: 1 closed lead, 2 leads already finished, 1 New Lead lead (New Lead is off). Waiting for Kes's approval.
+
+## 2026-12-08 - DONE: false-pickup repair (Kes approved, about 7:50 AM CT Tue)
+- Backup first: /root/backups/pre-false-pickup-repair-20261208-1349.sql.gz (246M, gzip test ok). One-off script mirroring process_voicemail_tier, one commit per lead, idempotent (skips calls already relabelled), audit action false_pickup_repaired (operator kes, old status/intent/tier kept in context).
+- Done: 142 GHL calls relabelled voicemail (intent cleared). 125 Cold Lead retry calls booked through the normal slot-aware path (80 first retry, 13 second, 32 third); 13 leads at their last step got the normal finalization (AI Campaign = No in GHL); 4 relabel only (closed or finished leads, 1 New Lead call). Kes's choice: NO missed-call texts or emails (calls were 1-5 days old).
+- After: 0 false pickups left by the new rules; 142 audit rows; no new exceptions, no tracebacks. Week of 12-07 Cold Lead now 211 calls, 22 answered (10%), 146 voicemail (69%).
+- Retry call times: 80 today 9-11 AM CT (the 9 AM ones move to 10 AM by the window check), 45 Thu 12-10 7-8 AM CT (move to 10 AM the same way).
+- Not verified: the 13 GHL AI Campaign = No writes (no error raised; not read back from GHL).
