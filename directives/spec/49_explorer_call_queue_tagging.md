@@ -352,3 +352,25 @@ The Explorer Call Queue page (`/explorer-queue`) opens with a report, counts onl
 "Called" = any staff call after the person was put on the list and while still on it. "Reached" uses the same rule
 that takes a person off the list (`human_answer_judge.reached_conditions`). The older sections (people called but not
 reached, rows we could not tag, recent runs) stay below the report. Tests: `tests/unit/test_explorer_queue_dashboard.py`.
+
+## Addendum (2026-12-09): no "left the feed" exits when the feed's links are missing
+
+**What happened.** On 2026-12-09 at 7:05 AM CT every row of Ali's feed came back with `ghl_url` empty. Cora matches
+feed rows to GHL contacts only through that link, so it matched no one and treated all 47 tagged people as gone.
+It added `ent-out-left-queue` to all 47.
+
+**Rule.** "Left the feed" exits run only when all of these hold:
+- the feed was read to the end (`complete`). An incomplete read was logged as "exits off" before this fix but was not actually blocked;
+- the feed is under the batch cap;
+- at least half the rows (`FEED_MIN_LINKED_SHARE = 0.5`) have a GHL link in our location. Normal days are 80-92%.
+
+When the links check fails, the run still tags new contacts and records other exits. It sets `error_message` to
+`feed links missing: <n> of <total> rows usable; no left-feed exits`, and the daily job raises one
+`explorer_feed_links_missing` warning exception, which emails once per the one-alert-per-problem rule (spec 30).
+
+**Evals** (`tests/unit/test_explorer_queue_service.py`):
+- 0 of 104 rows linked: nobody leaves;
+- 4 of 10 linked: nobody leaves;
+- 85 of 100 linked: a real leaver still leaves;
+- an incomplete read: nobody leaves;
+- the job raises exactly one `explorer_feed_links_missing` exception.

@@ -78,6 +78,11 @@ def _apply_decision(client: Any, d: L.Decision, settings: Any, mode_flags: Any) 
     return True, d.write_score is not None, d.write_summary is not None
 
 
+# Below this share of feed rows with a usable GHL link, the feed cannot say who left the list (normal days: 80-92%).
+FEED_MIN_LINKED_SHARE = 0.5
+FEED_LINKS_MISSING = "feed links missing"
+
+
 def run_explorer_queue_cycle(
     session: Session,
     settings: Any,
@@ -162,9 +167,16 @@ def run_explorer_queue_cycle(
                 last_score=st.last_score, last_summary_hash=st.last_summary_hash,
             )
 
-        # Only trust "vanished from the feed" when the feed looks complete: non-empty and
-        # below the row cap (a capped or empty answer must never mass-exit the queue).
-        feed_complete = 0 < len(result.rows) < settings.explorer_queue_batch_cap
+        # Only trust "vanished from the feed" when the feed looks complete: non-empty, below the row cap, read to the
+        # end, AND most rows carry a usable GHL link. A feed whose links are missing cannot say who left: on 2026-12-09
+        # every ghl_url came back empty and all 47 people on Rose's list were exited as "left_feed".
+        linked = sum(1 for row in result.rows if parsed[row.ghl_url] and parsed[row.ghl_url][0] == allowed_location)
+        links_ok = linked >= len(result.rows) * FEED_MIN_LINKED_SHARE
+        feed_complete = (0 < len(result.rows) < settings.explorer_queue_batch_cap and result.complete and links_ok)
+        if result.rows and not links_ok:
+            logger.error("explorer_queue: only %d of %d feed rows have a usable GHL link; 'left the feed' exits are "
+                         "off this run", linked, len(result.rows))
+            run.error_message = f"{FEED_LINKS_MISSING}: {linked} of {len(result.rows)} rows usable; no left-feed exits"
         feed_ids: set[str] = set()
         pairs: list[tuple[FeedRow | None, L.Decision]] = []
         for row in result.rows:

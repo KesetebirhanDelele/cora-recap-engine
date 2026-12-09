@@ -236,3 +236,86 @@ def test_left_queue_rule_is_skipped_when_feed_is_at_the_cap(session):
                lookup=lambda cid: {"contact": {"tags": ["ent-priority-call"]}}, now=T0 + timedelta(days=1))
     assert session.get(ExplorerQueueContact, "GONE").exit_reason is None
     assert not any(a.args[0] == "GONE" for a in c.add_contact_tag.call_args_list)
+
+
+class _Feed:
+    """A feed returning given rows (2026-12-09 shape: rows present, links missing)."""
+    def __init__(self, rows, complete=True):
+        self._rows, self._complete = tuple(rows), complete
+
+    def fetch(self, view="reach_out", limit=25):
+        from app.services.explorer_queue_feed import FeedResult
+        return FeedResult(view=view, rows=self._rows, total=len(self._rows), complete=self._complete)
+
+
+def _rows(n_linked, n_blank):
+    from app.services.explorer_queue_feed import FeedRow
+    url = "https://app.gohighlevel.com/v2/location/LOCA/contacts/detail/{}"
+    return ([FeedRow(enrollment_id=f"e{i}", name=None, ghl_url=url.format(f"C{i}"), primary_state="NEW_EXPLORER", score=30.0, rank=i)
+             for i in range(n_linked)]
+            + [FeedRow(enrollment_id=f"b{i}", name=None, ghl_url=None, primary_state="NEW_EXPLORER", score=30.0, rank=100 + i)
+               for i in range(n_blank)])
+
+
+def _run_feed(session, feed, now):
+    client = MagicMock()
+    with patch("app.core.mode_flags.get_mode_flags", return_value=flags()):
+        r = run_explorer_queue_cycle(session, settings(), mode="apply", feed=feed, client=client,
+                                     contact_lookup=lambda cid: {"contact": {"tags": ["ent-priority-call"]}}, now=now)
+    session.commit()
+    return r, client
+
+
+def test_feed_with_no_links_takes_nobody_off_the_list(session):
+    """2026-12-09: every ghl_url came back empty and all 47 on Rose's list were exited as left_feed. Never again."""
+    for cid in ("ON1", "ON2"):
+        session.add(ExplorerQueueContact(ghl_contact_id=cid, ghl_location_id="LOCA", tagged_at=T0))
+    session.commit()
+    r, c = _run_feed(session, _Feed(_rows(0, 104)), T0 + timedelta(days=1))
+    assert [session.get(ExplorerQueueContact, x).drained_at for x in ("ON1", "ON2")] == [None, None]
+    assert not c.add_contact_tag.called
+    assert r.error_message.startswith("feed links missing: 0 of 104")
+
+
+def test_feed_with_most_links_missing_takes_nobody_off_the_list(session):
+    session.add(ExplorerQueueContact(ghl_contact_id="ON1", ghl_location_id="LOCA", tagged_at=T0))
+    session.commit()
+    r, c = _run_feed(session, _Feed(_rows(4, 6)), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "ON1").drained_at is None
+    assert not any(a.args[0] == "ON1" for a in c.add_contact_tag.call_args_list)
+    assert r.error_message.startswith("feed links missing: 4 of 10")
+
+
+def test_normal_day_some_links_missing_still_takes_leavers_off(session):
+    """Normal days have 8-20 of ~100 rows without a link: a contact truly gone from the feed still leaves."""
+    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    session.commit()
+    r, c = _run_feed(session, _Feed(_rows(85, 15)), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "GONE").exit_reason == "left_feed"
+    assert r.error_message is None
+
+
+def test_feed_not_read_to_the_end_takes_nobody_off_the_list(session):
+    """The run already logged 'left the feed exits are off' for an incomplete read; now it is actually true."""
+    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    session.commit()
+    _run_feed(session, _Feed(_rows(10, 0), complete=False), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "GONE").drained_at is None
+
+
+def test_the_daily_job_raises_one_warning_when_feed_links_are_missing():
+    from app.worker.jobs import explorer_queue_jobs as j
+    run_obj = SimpleNamespace(error_message="feed links missing: 0 of 104 rows usable; no left-feed exits")
+    job = SimpleNamespace(id="J1")
+    sess = MagicMock()
+    with patch("app.db.get_sync_session") as gs, \
+         patch("app.worker.claim.claim_job", return_value=job), patch("app.worker.claim.mark_running"), \
+         patch("app.worker.claim.complete_job"), patch("app.worker.exceptions.create_exception") as ce, \
+         patch("app.services.explorer_contact_activity.enabled", return_value=False), \
+         patch("app.core.human_answer_judge.judge_pending", return_value={"judged": 0, "failed": 0}), \
+         patch("app.services.explorer_queue.run_explorer_queue_cycle", return_value=run_obj), \
+         patch.object(j, "_reschedule"):
+        gs.return_value.__enter__.return_value = sess
+        j.explorer_queue_sync_job("J1")
+    types = [c.kwargs["type"] for c in ce.call_args_list]
+    assert types == ["explorer_feed_links_missing"]

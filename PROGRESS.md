@@ -3835,3 +3835,13 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-one-alert-20261209-1344.sql.gz (247M, gzip test ok). Merged into feat/ghl-call-conversation-sync and pushed; Hetzner rebuilt with up -d --build.
 - Live: 13 of 13 services running; api and dashboard-api health 200 (the first probe ran while the rebuild was still restarting the api and was refused; re-checked once up); new rule present in the worker image; no tracebacks after the switch.
 - Not checked: a real new exception going through the new rule (none since the deploy). Expect: the first of a type emails, a second of that type while the first is open does not.
+
+## 2026-12-09 - Explorer feed came back without GHL links; 47 taken off Rose's list (branch fix/explorer-feed-without-links; Kes approved commit, push and deploy)
+- Found (read only): the 7:05 AM CT run read 105 feed rows, all with ghl_url empty (skipped_no_ghl_url 105), so it matched no one and added ent-out-left-queue to all 47 tagged contacts (exit left_feed). Drained contacts never re-enter by the job, so they stay off until restored by hand.
+- Ali's feed never had name or ai_summary (docstring: "The payload has no name/email"); the GHL summary column fills from "reasons". Only ghl_url is missing.
+- Rose's Smart List filter (saved by Kes): ent-priority-call Is, and Is not ent-out-left-queue / ent-out-connected-call / ent-out-enrolled / ent-out-not-interested / ent-out-wrong-number.
+- Done (Kes approved): 4 contacts that left the feed 11-22..11-30 without the tag were tagged ent-out-left-queue, read back 4/4, audit action explorer_left_queue_tag_backfill. List now empty (correct for today).
+- Gmail draft to Ali asking to restore ghl_url on every row: saved, NOT sent.
+- Fix: left_feed exits now also need the feed read to the end (result.complete; previously only logged) and at least half the rows with a usable GHL link (FEED_MIN_LINKED_SHARE 0.5; normal days 80-92%). Otherwise the run records "feed links missing: n of total ..." and the daily job raises one explorer_feed_links_missing warning exception. Spec 49 addendum.
+- Tests: 5 new in tests/unit/test_explorer_queue_service.py; full suite 3430 passed, the same 7 known failures (also fail without this change); ruff clean on changed files.
+- Open: after Ali restores ghl_url, dry run then restore the 47 (remove ent-out-left-queue in GHL, clear drained_at/exit_reason) - needs Kes's go. GHL full DND for 1,574 do-not-contact-tagged contacts awaits Kes.
