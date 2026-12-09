@@ -3817,3 +3817,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Done (same one-off method as 12-08, audit action false_pickup_repaired, reason "false pickup round 2"): 23 GHL calls relabelled voicemail; 22 Cold Lead retry calls booked through the normal path (15 Wed about 9 AM CT, moved to 10 AM by the window check; 7 Fri about 7 AM CT, moved to 10 AM the same way); 1 lead at its last step got the normal finalization (AI Campaign = No in GHL). No texts or emails.
 - After: 0 false pickups left by the live rules; 23 audit rows; no new exceptions, no tracebacks.
 - Not verified: the 1 GHL AI Campaign = No write (no error raised; not read back from GHL).
+
+## 2026-12-09 - Dec 4 GHL calls verified (read only, no records changed)
+- All 183 Dec 4 GHL calls checked against the live rules (131 voicemail, 18 completed, 11 no-answer, 13 failed, 10 busy; 65 already relabelled by the 12-08/12-09 repairs). Only 2 stored labels differ from the live rules, both real people stored as voicemail by the 12-03 screener rule:
+  - 7:29 AM, 146 s, ended "not interested": already handled on 12-04 with Kes's approval (lead closed, AI Campaign = No). Outcome correct; only the label is off. Left as is.
+  - 11:21 AM, 50 s, screener then "Hi. Hello? Yes." and the call ended: the lead stayed on the voicemail cadence (called again 12-07, one call pending). Re-analysing would likely mark it cold with no retry, so left as is.
+- Standing (Kes, 12-09): if the transcript rules show new misses, adding GHL's AI call summary as a backup check is approved. Settled facts, do not re-ask: GHL runs on Central time; GHL calls cut off at 6:45 PM Central and Cold Lead booking ends at 7 PM (12-05).
