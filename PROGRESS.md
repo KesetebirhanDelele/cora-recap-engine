@@ -3806,3 +3806,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Tests: tests/unit/test_shared_voice_result.py 179 passed (19 new voicemail shapes, 14 must-stay-a-person); full suite 3421 passed, the same 7 known failures as before the change; ruff clean on changed files.
 - Repair dry run (read-only, new rules loaded in memory): 23 calls (12-08: 18, 12-07: 2, 12-04: 3), one per Cold Lead lead, every one read and confirmed a machine. Step: 22 retry calls (15 in about 2 hours, 7 in 2 days), 1 final step (AI Campaign = No in GHL). Not run: needs Kes's approval after deploy; no texts or emails, as on 12-08.
 - Open: 2 real conversations from 12-04 are still stored as voicemail from an older rule (the new rule reads them correctly); not relabelled.
+
+## 2026-12-09 - DEPLOYED: second round of GHL false pickups (b192ddc, about 7:25 AM CT Wed)
+- Backup first: /root/backups/pre-false-pickups-r2-20261209-1323.sql.gz (247M, gzip test ok). Merged into feat/ghl-call-conversation-sync (fast-forward) and pushed; Hetzner rebuilt with up -d --build.
+- Live: 13 of 13 services running; api and dashboard-api health 200; no tracebacks after the switch. New image checked: "replay your message ... continue recording" -> voicemail, "Stop calling." -> completed, "leave your name ... why you're calling" -> voicemail, "Speaking." -> completed, "(unintelligible audio)" -> voicemail.
+- Not done: the repair of the 23 past calls (waiting for Kes's approval). Not checked: a new live GHL call through the new rules (none yet since the deploy).
