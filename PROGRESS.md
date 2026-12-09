@@ -3830,3 +3830,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Done (Kes approved): the 14 open exceptions resolved as kes with one note and an audit row each (same writes as the dashboard Resolve), ONE resolved email for the group. 0 open after.
 - Fix (app/services/alerting.py _evaluate_new_exceptions): while another OPEN exception of the same type was already emailed, a new one is recorded but not emailed; after all of that type are resolved, the next emails again. Spec 30 updated.
 - Tests: 4 new in tests/unit/test_alerting.py (36 passed); full suite 3425 passed, the same 7 known failures; ruff clean. The new query replayed on live data inside a rolled-back transaction: it runs on Postgres and would send 0 further emails for Monday's 14.
+
+## 2026-12-09 - DEPLOYED: one new_exception email per problem (5b2232a, about 7:45 AM CT Wed)
+- Backup first: /root/backups/pre-one-alert-20261209-1344.sql.gz (247M, gzip test ok). Merged into feat/ghl-call-conversation-sync and pushed; Hetzner rebuilt with up -d --build.
+- Live: 13 of 13 services running; api and dashboard-api health 200 (the first probe ran while the rebuild was still restarting the api and was refused; re-checked once up); new rule present in the worker image; no tracebacks after the switch.
+- Not checked: a real new exception going through the new rule (none since the deploy). Expect: the first of a type emails, a second of that type while the first is open does not.
