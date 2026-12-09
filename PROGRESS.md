@@ -3811,3 +3811,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-false-pickups-r2-20261209-1323.sql.gz (247M, gzip test ok). Merged into feat/ghl-call-conversation-sync (fast-forward) and pushed; Hetzner rebuilt with up -d --build.
 - Live: 13 of 13 services running; api and dashboard-api health 200; no tracebacks after the switch. New image checked: "replay your message ... continue recording" -> voicemail, "Stop calling." -> completed, "leave your name ... why you're calling" -> voicemail, "Speaking." -> completed, "(unintelligible audio)" -> voicemail.
 - Not done: the repair of the 23 past calls (waiting for Kes's approval). Not checked: a new live GHL call through the new rules (none yet since the deploy).
+
+## 2026-12-09 - DONE: false-pickup repair round 2 (Kes approved, about 7:27 AM CT Wed)
+- Backup first: /root/backups/pre-false-pickup-repair-r2-20261209-1325.sql.gz (247M, gzip test ok). Dry run on the live rules just before: 23, same breakdown as the pre-deploy dry run.
+- Done (same one-off method as 12-08, audit action false_pickup_repaired, reason "false pickup round 2"): 23 GHL calls relabelled voicemail; 22 Cold Lead retry calls booked through the normal path (15 Wed about 9 AM CT, moved to 10 AM by the window check; 7 Fri about 7 AM CT, moved to 10 AM the same way); 1 lead at its last step got the normal finalization (AI Campaign = No in GHL). No texts or emails.
+- After: 0 false pickups left by the live rules; 23 audit rows; no new exceptions, no tracebacks.
+- Not verified: the 1 GHL AI Campaign = No write (no error raised; not read back from GHL).
