@@ -3845,3 +3845,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Fix: left_feed exits now also need the feed read to the end (result.complete; previously only logged) and at least half the rows with a usable GHL link (FEED_MIN_LINKED_SHARE 0.5; normal days 80-92%). Otherwise the run records "feed links missing: n of total ..." and the daily job raises one explorer_feed_links_missing warning exception. Spec 49 addendum.
 - Tests: 5 new in tests/unit/test_explorer_queue_service.py; full suite 3430 passed, the same 7 known failures (also fail without this change); ruff clean on changed files.
 - Open: after Ali restores ghl_url, dry run then restore the 47 (remove ent-out-left-queue in GHL, clear drained_at/exit_reason) - needs Kes's go. GHL full DND for 1,574 do-not-contact-tagged contacts awaits Kes.
+
+## 2026-12-09 - DEPLOYED: Explorer feed-links safety check (5b105b4, about 9:15 AM CT Wed)
+- Backup first: /root/backups/pre-explorer-links-20261209-1513.sql.gz (247M, gzip test ok). Merged into feat/ghl-call-conversation-sync (fast-forward) and pushed; Hetzner rebuilt with up -d --build.
+- Live: 13 of 13 services running; api and dashboard-api health 200; worker image has FEED_MIN_LINKED_SHARE 0.5; no tracebacks after the switch. Next Explorer run pending Thu 12-10 7:05 AM CT.
+- Not checked: a real run through the new check (first is 12-10 7:05 AM). If Ali has not restored ghl_url by then, expect no left-feed exits and one explorer_feed_links_missing email.
