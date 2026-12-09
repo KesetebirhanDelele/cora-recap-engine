@@ -167,6 +167,49 @@ def test_a_person_among_screener_or_greeting_words_is_a_conversation(said, durat
     assert svr.classify_call(_call(said), duration) == ("completed", "")
 
 
+# Real shapes of 2026-12-08 (names and numbers replaced): 18 more false pickups, each read as a person answering.
+@pytest.mark.parametrize("said,duration", [
+    ("Two. To replay your message, press one. To continue recording,", 33),        # a stray scrap no longer hides it
+    ("for To replay your message, press one. To continue recording,", 35),
+    ("Recording, you may hang up.", 2),
+    ("known as Sam. Please leave a brief and detailed message and he'll get back to you as soon as possible.", 7),
+    ("Assistant recording this call for the person you're trying to reach. Please say who you are and why you're "
+     "calling. Thank you. Please hold.", 27),
+    ("This call for the person you're trying to reach. Please say who you are and why you're calling.", 6),
+    ("For the person you're trying to reach.", 2),
+    ("Recording this call for the person you're trying to reach. Please say who you are and why you're calling. "
+     "Thank you. Please hold while I connect you.", 24),
+    ("To reach. I try to connect you, can I ask what you're calling about? Okay. Let me try to get the person you're "
+     "trying to reach on the line. Sorry. But they're not able to take the call. I already shared a conversation. "
+     "But if you'd like to add anything else, please feel free to do so now. Okay. Got it. Have a great", 70),
+    ("See if this person is available. Thank", 12),                                  # cut-off "Thank you"
+    ("I'm not at my phone right now.", 2), ("Answer the phone right now.", 2),
+    ("five five five zero one zero is currently unavailable.", 6), ("Lee, and I'm unavailable.", 3),
+    ("for Sam Lee.", 20), ("Pitch, and I will get back with you all. You, and have a blessed day.", 105),
+    ("Homes you will love. Please note that this call may be recorded for quality assurance. If you are a new caller, "
+     "please press one.", 15),
+    ("(unintelligible audio)", 15),                                                  # nothing understood: keep the retry
+    ("Right now. But if you leave your name, your number, and why you're calling,", 5),   # a greeting, not a screener
+])
+def test_more_greetings_screeners_and_menus_are_voicemail(said, duration):
+    assert svr.classify_call(_call(said), duration) == ("voicemail", "voicemail")
+
+
+# Must stay a conversation: a refusal is never relabelled, and a short reply a person may have given is not guessed at.
+@pytest.mark.parametrize("said,duration", [
+    ("Stop calling.", 14), ("You got the wrong number. Stop calling.", 15),
+    ("Please leave a brief message. Stop calling me.", 9),                          # a refusal beats machine wording
+    ("Recording this call for the person you're trying to reach. Please say who you are and why you're calling. "
+     "Not interested.", 20),
+    ("Who's calling? Speaking. Not interested for now.", 43),
+    ("See if this person is available. Thanks, Sam. Please stay on the line. Hello?", 38),
+    ("Speaking.", 22), ("This is Sam.", 23), ("Goodbye.", 4), ("For sure.", 5), ("for real, who is this?", 6),
+    ("Okay.", 4), ("I'll get back to you. Who is this?", 9), ("(unintelligible audio) Yes, who is this?", 12),
+])
+def test_refusals_and_short_replies_stay_a_conversation(said, duration):
+    assert svr.classify_call(_call(said), duration) == ("completed", "")
+
+
 
 def test_a_long_real_conversation_that_mentions_a_message_is_not_voicemail():
     t = "bot: Hi.\nhuman: " + "I would like to leave a message for my manager about the schedule and ask many things. " * 6

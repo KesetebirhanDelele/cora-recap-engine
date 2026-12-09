@@ -34,8 +34,10 @@ _CALL_SCREENER = re.compile(
     r"if\s+this\s+person\s+is\s+available|this\s+person\s+is\s+not\s+available|leave\s+an\s+additional\s+message|"
     r"trying\s+to\s+reach\s+is\s+not\s+available|recording\s+this\s+call\s+for\s+the\s+person", re.IGNORECASE)
 _SCREENER_FILLER = re.compile(
-    r"(?:i[’'\s]?m\s+|we\s+are\s+|we[’']re\s+)?sorry|please\s+(?:stay\s+on\s+the\s+line|hold(?:\s+on)?)|good\s*bye|bye(?:\s+bye)?|"
-    r"(?:thanks|thank\s+you)(?:[\s,]+(?!no\b|yes\b|stop\b)[a-z’'\-]+)?", re.IGNORECASE)
+    r"(?:i[’'\s]?m\s+|we\s+are\s+|we[’']re\s+)?sorry|good\s*bye|bye(?:\s+bye)?|okay|got\s+it|"
+    r"please\s+(?:stay\s+on\s+the\s+line|(?:continue\s+to\s+)?hold(?:\s+on)?(?:\s+while\s+i\s+connect\s+you)?)|"
+    r"\(?unintelligible(?:\s+audio)?\)?|(?:you,?\s+and\s+)?have\s+a\s+(?:blessed|great|good|nice|wonderful)(?:\s+day)?|"
+    r"(?:thanks|thank(?:\s+you)?)(?:[\s,]+(?!no\b|yes\b|stop\b)[a-z’'\-]+)?", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.?!]+")
 
 # Cut-off greetings (real calls, week of 2026-12-07). The agent hangs up on voicemail within a second or two, so the
@@ -45,14 +47,37 @@ _SENTENCE_END = re.compile(r"[.?!]+")
 _NUM = r"(?:\d+|zero|oh|one|two|three|four|five|six|seven|eight|nine)"
 _NUMBERS_ONLY = re.compile(rf"(?:(?:your\s+)?message\s+for\s+|for\s+|or\s+)?{_NUM}(?:\W+{_NUM})*", re.IGNORECASE)
 _MACHINE_FRAGMENT = re.compile(
-    rf"(?:(?:{_NUM}\W+)+|(?:to\s+|you\s+)?reach(?:ed)?\s+|(?:this\s+)?person\s+)?(?:is\s+)?(?:not\s+)?available|"   # "Is available", "…six not available"
-    r"(?:your\s+)?message\s+for(?:\s+[\w’'\-]+){0,3}|(?:me\s+)?a\s+message|at\s+the\s+(?:tone|beep)",
+    # "Is available", "…six not available", "…five one is currently unavailable"
+    rf"(?:(?:{_NUM}\W+)+|(?:to\s+|you\s+)?reach(?:ed)?\s+|(?:this\s+)?person\s+)?(?:is\s+)?(?:currently\s+)?(?:not\s+|un)?available|"
+    r"(?:your\s+)?message\s+for(?:\s+[\w’'\-]+){0,3}|(?:me\s+)?a\s+message|at\s+the\s+(?:tone|beep)|(?:to\s+)?reach|"
+    r"(?:[\w’'\-]+,?\s+){0,3}and\s+i[’']?m\s+(?:currently\s+)?(?:unavailable|not\s+available)",   # "Sam Lee, and I'm unavailable"
     re.IGNORECASE)
+# A cut-off greeting that is only "for <First Last>". Case-sensitive on purpose: two capitalised words, so "For sure."
+# and "for real" stay a person.
+_NAME_FRAGMENT = re.compile(r"[Ff]or\s+[A-Z][a-z’'\-]+(?:\s+[A-Z][a-z’'\-]+){1,2}")
 _MACHINE_PHRASE = re.compile(
     r"replay\s+your\s+message|after\s+leaving\s+a\s+message|press\s+(?:one|two|pound|star|\d)|"
     r"no\s+one\s+(?:is\s+)?available\s+to\s+take\s+your\s+call|didn[’']?t\s+make\s+it\s+to\s+the\s+phone|"
     r"hasn[’']?t\s+been\s+set\s+up|can[’']?t\s+(?:take\s+|answer\s+)?(?:\w+\s+)?your\s+call|"
-    r"get\s+back\s+to\s+you\s+as\s+soon\s+as|reason\s+for\s+calling", re.IGNORECASE)
+    r"get\s+back\s+to\s+you\s+as\s+soon\s+as|reason\s+for\s+calling|"
+    # Greeting scraps and screener sentences of 2026-12-08 that were read as a person answering. The screener wording is
+    # here, NOT in _CALL_SCREENER: a greeting also says "why you're calling", and must still go through the greeting rule.
+    r"say\s+who\s+you\s+are|why\s+you[’']?re\s+calling|what\s+you[’']?re\s+calling\s+about|"
+    r"person\s+you[’']?re\s+trying\s+to\s+reach|not\s+at\s+my\s+phone|away\s+from\s+(?:my|the)\s+phone|(?:answer|get\s+to|come\s+to)\s+the\s+phone\s+right\s+now|"
+    r"(?:i\s+will|i[’']ll)\s+get\s+back\s+(?:to|with)\s+you|you\s+may\s+hang\s+up|continue\s+recording|"
+    r"not\s+able\s+to\s+take\s+(?:the|your)\s+call|already\s+shared|add\s+anything\s+else|call\s+may\s+be\s+recorded",
+    re.IGNORECASE)
+# Wording only a recording says. In a short call one of these settles it even when another scrap of the greeting was
+# heard as its own sentence ("Four. To replay your message, press one. To continue recording,": 2 real calls 2026-12-08).
+_STRONG_MACHINE = re.compile(
+    r"replay\s+your\s+message|continue\s+recording|you\s+may\s+hang\s+up|press\s+(?:one|two|pound|star|\d)|"
+    r"leave\s+(?:me\s+)?(?:a|an|your)\s+(?:[\w’'\-]+\s+){1,3}message", re.IGNORECASE)
+# Never relabel a call in which the person asked to stop or said no: that must reach call analysis (Kes, 2026-12-08).
+_REFUSAL = re.compile(
+    r"stop\s+call|don[’']?t\s+call|do\s+not\s+call|wrong\s+number|not\s+interested|remove\s+(?:me|my)|take\s+me\s+off|"
+    r"unsubscribe", re.IGNORECASE)
+# Nothing understood at all (only the transcriber's marker). Voicemail, so the lead keeps its retry (Kes, 2026-12-08).
+_UNINTELLIGIBLE_ONLY = re.compile(r"(?:\W*\(?unintelligible(?:\s+audio)?\)?)+\W*", re.IGNORECASE)
 _ALL_MACHINE_MAX_CHARS = 400   # longer than this, only the screener rule may call it a machine
 # An automated payment line (real call, 2026-12-04). Voicemail only when that is the last sentence heard.
 _PAYMENT_LINE = re.compile(r"make\s+a\s+payment\s+using\s+(?:an|our)\s+automated\s+system\W*$", re.IGNORECASE)
@@ -108,7 +133,7 @@ def find_call_log(logs: list[dict], *, since: datetime, taken_ids: set[str] | fr
 def _sentence_kind(words: str) -> str:
     """'machine' (screener, greeting or recording wording), 'neutral' (filler, one lone number) or 'person'."""
     if (_CALL_SCREENER.search(words) or _MACHINE_MESSAGE.search(words) or _MACHINE_PHRASE.search(words)
-            or is_voicemail_greeting(words) or _MACHINE_FRAGMENT.fullmatch(words)):
+            or is_voicemail_greeting(words) or _MACHINE_FRAGMENT.fullmatch(words) or _NAME_FRAGMENT.fullmatch(words)):
         return "machine"
     if _NUMBERS_ONLY.fullmatch(words):
         return "machine" if len(re.findall(_NUM, words, re.IGNORECASE)) >= 2 else "neutral"
@@ -126,6 +151,10 @@ def _all_machine(said: str) -> bool:
 
 
 def _is_machine_message(said: str) -> bool:
+    if _REFUSAL.search(said):             # the person said no or stop: never voicemail, whatever else was heard
+        return False
+    if len(said) <= _ALL_MACHINE_MAX_CHARS and _STRONG_MACHINE.search(said):
+        return True
     if _CALL_SCREENER.search(said):       # first: a screener's own wording can look like a voicemail greeting
         return _all_machine(said)
     if is_voicemail_greeting(said):
@@ -155,7 +184,7 @@ def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple
         # Nobody spoke: the agent hung up on voicemail, or talked into a mailbox (8 silent calls of 42-67 s, week of
         # 2026-12-07, none with a person). Never a conversation, whatever the length.
         return "voicemail", "voicemail"
-    if _is_machine_message(said):
+    if _UNINTELLIGIBLE_ONLY.fullmatch(said) or _is_machine_message(said):
         return "voicemail", "voicemail"
     return "completed", ""
 
