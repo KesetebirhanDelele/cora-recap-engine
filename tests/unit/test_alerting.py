@@ -422,6 +422,57 @@ def test_new_exceptions_downtime_catchup_backlog_stays_silent(mock_send):
 
 
 @patch("app.services.alerting._send_alert_email")
+def test_new_exceptions_same_type_while_one_is_open_sends_no_second_email(mock_send):
+    """One alert per problem (2026-12-09: 14 emails for one GHL outage). Another open exception of the same type was
+    already emailed, so this one is recorded (ledger row) but not emailed."""
+    from datetime import datetime, timezone
+    settings = _make_settings()
+    now = datetime.now(tz=timezone.utc)
+    session = _mock_session_dispatch(
+        fetchall_by_query={"FROM exceptions": [
+            ("exc-6", "shared_voice_no_result", "warning", "handoff", "h-6", {}, now.replace(tzinfo=None))]},
+        fetchone_by_query={"e2.type = :type": (1,)},
+    )
+    _evaluate_new_exceptions(session, settings, now)
+
+    session.add.assert_called_once()        # still marked as seen, so it never emails later either
+    mock_send.assert_not_called()
+
+
+@patch("app.services.alerting._send_alert_email")
+def test_new_exceptions_first_of_a_type_emails_and_the_check_is_by_type(mock_send):
+    """No other open, already-emailed exception of this type: it emails. The check asks about this type only and
+    excludes the exception itself."""
+    from datetime import datetime, timezone
+    settings = _make_settings()
+    now = datetime.now(tz=timezone.utc)
+    session = _mock_session_dispatch(
+        fetchall_by_query={"FROM exceptions": [
+            ("exc-7", "shared_voice_no_result", "warning", "handoff", "h-7", {}, now.replace(tzinfo=None))]},
+    )
+    _evaluate_new_exceptions(session, settings, now)
+
+    mock_send.assert_called_once()
+    check = [c for c in session.execute.call_args_list if "e2.type = :type" in str(c.args[0])]
+    assert len(check) == 1 and check[0].args[1] == {"type": "shared_voice_no_result", "id": "exc-7"}
+
+
+@patch("app.services.alerting._send_alert_email")
+def test_new_exceptions_backlog_is_silent_without_asking_about_siblings(mock_send):
+    from datetime import datetime, timedelta, timezone
+    settings = _make_settings()
+    now = datetime.now(tz=timezone.utc)
+    session = _mock_session_dispatch(
+        fetchall_by_query={"FROM exceptions": [
+            ("exc-8", "shared_voice_no_result", "warning", "handoff", "h-8", {}, (now - timedelta(hours=1)).replace(tzinfo=None))]},
+    )
+    _evaluate_new_exceptions(session, settings, now)
+
+    mock_send.assert_not_called()
+    assert not [c for c in session.execute.call_args_list if "e2.type = :type" in str(c.args[0])]
+
+
+@patch("app.services.alerting._send_alert_email")
 def test_new_exceptions_no_open_rows_no_email(mock_send):
     from datetime import datetime, timezone
     settings = _make_settings()
@@ -565,3 +616,4 @@ def test_sales_queue_urgent_disabled_is_a_no_op(mock_send):
     session.execute.assert_not_called()
     session.add.assert_not_called()
     mock_send.assert_not_called()
+

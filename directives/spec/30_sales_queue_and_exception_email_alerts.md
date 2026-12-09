@@ -2,7 +2,7 @@
 
 | Area | Status |
 |---|---|
-| Per-exception email (`new_exception`) | **DONE.** One email per newly-opened `exceptions` row, any type/severity, capped at 20/cycle. To Kes. |
+| Per-exception email (`new_exception`) | **DONE.** One email per newly-opened `exceptions` row, any type/severity, capped at 20/cycle. To Kes. Since 2026-12-09: no second email for a type while one of that type is open and already emailed. |
 | Sales-queue urgent-notice email (`sales_queue_urgent`) | **DONE, enabled.** One email per lead entering "urgent" sales priority, routed to Rose and/or Taiwo by topic keyword or by name, using a friendly human-facing template (not the generic system-alert one). Fires exactly once per lead, ever — not tracked against resolution (revised 2026-09-11, see below). Gated by `ALERT_SALES_QUEUE_ENABLED` (default `true` as of 2026-09-11, Kes confirmed both routing and template) — the flag exists so it *can* be switched off without a redeploy if needed; this is the one alert type in the system that emails people other than Kes. |
 | `ALERT_EMAIL_TO` multi-recipient bug | **FIXED.** Was documented as comma-separated but never split before handing to `smtplib`. |
 | Resolution emails (all alert types) | **REMOVED then PARTIALLY RESTORED, 2026-09-11.** First removed entirely (every alert type sent a second `[RESOLVED]` email on clearing; Kes found that noisy). Once the delay mechanism below meant some alerts might sit active for 15 min before ever notifying, Kes asked: bring resolution emails back, but *only* for alerts that actually sent an active-alert email — one that self-resolved before ever crossing its delay stays completely silent, both ways. `is_resolution` restored on `_send_alert_email`; every resolve branch now checks `email_sent_at IS NOT NULL` on the existing row before sending. Status transitions in `alert_events` always happen regardless — only the email send is conditional. |
@@ -50,6 +50,10 @@ them without watching the dashboard live.
 - `new_exception`: one email to `ALERT_EMAIL_TO` (Kes) per newly-opened
   exception, subject `[<severity>] Cora Alert: new_exception`, body includes
   type, entity, and up to 5 context fields.
+- **One email per problem (Kes, 2026-12-09):** while another OPEN exception of the same type has already been emailed,
+  a new one of that type is recorded as seen but NOT emailed. After every exception of that type is resolved, the next
+  new one emails again. Trigger: 14 `shared_voice_no_result` emails (to Kes and Ali) for one 16-minute GHL gap on 12-07.
+  So resolve an alert to hear about that type again; per-row detail stays on the dashboard.
 - `sales_queue_urgent`: one email per lead, routed per the rules below, to
   `alert_email_rose` and/or `alert_email_taiwo` only — **not** to
   `ALERT_EMAIL_TO`/Kes (he asked to be CC'd, then minutes later asked not to

@@ -1091,6 +1091,18 @@ def _evaluate_new_exceptions(session: Session, settings: Any, now: datetime) -> 
         if age_seconds > _NEW_EXCEPTION_BACKLOG_CUTOFF_SECONDS:
             continue  # pre-existing backlog, not a live event — stay silent
 
+        # One alert per problem (Kes, 2026-11-29; again 2026-12-09 after 14 emails for one GHL outage): while another
+        # OPEN exception of the same type was already emailed, this one is the same problem — record it, send nothing.
+        # Once every exception of that type is resolved, the next new one emails again.
+        already_alerted = session.execute(text("""
+            SELECT 1 FROM exceptions e2
+            JOIN alert_events ae ON ae.alert_type = 'exception_notified:' || e2.id
+            WHERE e2.type = :type AND e2.status = 'open' AND e2.id <> :id
+            LIMIT 1
+        """), {"type": exc_type, "id": exc_id}).fetchone()
+        if already_alerted:
+            continue
+
         detail = ""
         if context_json:
             try:
