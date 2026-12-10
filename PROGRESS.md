@@ -3862,3 +3862,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Verified independently: DB 41 open with today's score 41/41; 6 held still left_feed; fresh GHL read of all 47 matches Rose's filter (41 on, 6 off), 0 mismatches. Open contacts total 41.
 - While links are missing the nightly run cannot refresh these 41 (no link to match) but also removes no one; connected-call exits still work.
 - Not committed: the script, test and this note. Open: Ali to restore ghl_url; first run after his fix should show >= 50% linked rows and refresh scores. 61 feed people new to the list cannot be added until links return.
+
+## 2026-12-10 (later) - Nudge to Ali sent; dashboard alert is the same one
+- Kes sent the follow-up to Ali in the 12-09 thread "Explorer ranking feed: ghl_url is empty since this morning": still 0 of 107 rows with ghl_url; 41 of 47 put back by enrollment_id, 6 no longer in the feed; nobody new (61) can be added and scores cannot refresh until ghl_url returns; asked him to restore it and say when.
+- Dashboard card "explorer feed links missing" (job 39b1d217) is alert 315dd1f3, the only explorer exception in 3 days (status open). Not a new problem.
+- Re-read of the live feed at 15:45 UTC: 109 rows, complete, 0 with ghl_url. Still not fixed.
+- Keep the alert OPEN (Resolve would re-raise it at the next 7:05 AM CT run while links are missing). Resolve it only after a run shows >= 50% linked rows.
