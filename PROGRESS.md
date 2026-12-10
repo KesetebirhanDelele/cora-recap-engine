@@ -3853,3 +3853,12 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 
 ## 2026-12-09 - Explorer status after deploy (Kes)
 - Email to Ali sent (by Kes). Restoring the 47 is ON HOLD until Ali replies and restores ghl_url; then dry run, then Kes's go.
+
+## 2026-12-10 - Explorer: feed still without links; 41 of the 47 restored to Rose's list (Kes approved)
+- Alert 315dd1f3 (explorer_feed_links_missing, 13:07 UTC) was correct: run 0faaebd1 read 107 rows, 0 with ghl_url, removed nobody. Re-read of the live feed at 14:38 UTC: 107 rows, complete, 0 with ghl_url. No reply from Ali since 12-09. Leave the alert open until links return.
+- Matched the 47 drained on 12-09 to today's feed by enrollment_id (stored for all 47): 41 still in the feed, 6 not (kept off).
+- New one-off `execution/explorer_restore_left_feed.py` (preview -> CSV -> `--apply` reads that CSV and re-checks each contact) + `tests/unit/test_explorer_restore_left_feed.py` (8 pass, ruff clean). Hold rules: not in feed, AI Campaign = Yes, queue tag missing, left-queue tag already removed, connected-call or Rose outcome tag, connected call after tagged_at.
+- Applied ~15:00 UTC (script copied into the running worker-quality container, not deployed): restored 41, held 0, failed 0. Removed ent-out-left-queue; wrote today's score (34 lower, 7 same; range 0-56), band (4 mid->low, 1 high->mid), 1 stage change, why-now text; cleared drained_at/exit_reason. Audit action explorer_left_feed_restore (41 rows).
+- Verified independently: DB 41 open with today's score 41/41; 6 held still left_feed; fresh GHL read of all 47 matches Rose's filter (41 on, 6 off), 0 mismatches. Open contacts total 41.
+- While links are missing the nightly run cannot refresh these 41 (no link to match) but also removes no one; connected-call exits still work.
+- Not committed: the script, test and this note. Open: Ali to restore ghl_url; first run after his fix should show >= 50% linked rows and refresh scores. 61 feed people new to the list cannot be added until links return.
