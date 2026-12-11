@@ -36,6 +36,15 @@ request to push is not a request to deploy. Existing test-approval rules still a
 
 ---
 
+## Never Email Leads
+
+**Claude and other coding agents must never draft or send an email to a lead.** No Gmail draft, no send, no reply
+in a thread, no email through GHL or any script or tool. When a lead needs an answer, report it (who, what they
+asked, since when) and leave the reply to Kes or the staff. This is about what the coding agent does; it does not
+change the automated sends of the running system.
+
+---
+
 ## Branching Model
 
 **`feat/ghl-call-conversation-sync` is the production-tracking branch. `main` is not.** This is a
