@@ -3910,3 +3910,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Fix: `content_judge._RULE_FREE` now clears repeating or asking about something the caller called free that is not Colaberry's (two examples, including "Is the class free?" / "Yes, the class is free" -> broken). `voice_audit._caller_context` gives the judge earlier caller lines that used a flagged word plus the last line (at most 400 chars, last line never cut). Texts/emails unchanged. Spec 35 updated.
 - Tests: 4 new (vending-call regression, no-earlier-line, length limit, rule text); test_voice_audit + test_meaning_check 59 pass. Full unit suite 3460 passed, 133 skipped, same 7 known failures; ruff clean on changed files. Live read-only check on the server with the real model: the real call cleared 3 of 3 runs (6 of 6 reads); "Yes, our AI class is free" stayed flagged 3 of 3 (6 of 6).
 - Open: Kes resolves this alert (the call is already decided and will not be re-checked).
+
+## 2026-12-11 - DEPLOYED: voice "free" caller-echo fix (8b7dce7, 15:45 UTC = 9:45 AM CT)
+- Merged fix/free-rule-caller-echo into feat/ghl-call-conversation-sync (fast-forward), pushed; Hetzner `git pull && docker compose up -d --build`. No migration.
+- Live: 13 of 13 services running; api and dashboard-api health 200; new caller-context helper and new free-rule wording present in worker-quality and worker-default; 0 tracebacks in the first 3 minutes.
+- Not checked yet: a real call going through the new check. No voice call has been audited since 14:38 UTC (no new AI Receptionist call logs yet). Check later: `select kind, count(*) from channel_events where channel='voice' and checked_at > '2026-12-11 15:45:22+00' group by 1;` should show voice_seen rows, and content_ok rows only for calls where the agent repeated the caller.
+- Open: Kes resolves the vending-call alert.
