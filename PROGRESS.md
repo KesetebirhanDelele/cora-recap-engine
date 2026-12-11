@@ -3897,3 +3897,9 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Fix: `shared_voice_result.DROPPED_MAX_SECONDS` 3 -> 5 (comment updated); 60-min settle, no-answer / dropped_at_pickup, no follow-up, no alert unchanged; 6 s+ without a log still waits. Spec 57 correction added.
 - Tests: test_shared_voice_result.py 183 pass (4 and 5 s now dropped, 6 and 7 s still wait, 12-09 regression, guard that the limit stays under 6); the new cases fail at the old limit of 3. Full unit suite 3456 passed, 133 skipped, same 7 known failures; ruff clean.
 - Not done: commit, merge, deploy (needs Kes's go). Kes can resolve alert e15621bb now.
+
+## 2026-12-11 - DEPLOYED: shared voice dropped-at-pickup limit 5 s (cf8a968, 04:50 UTC = 10:50 PM CT Thu 12-10)
+- Merged fix/shared-voice-dropped-5s into feat/ghl-call-conversation-sync (fast-forward), pushed; Hetzner `git pull && docker compose up -d --build`. No migration.
+- Live (04:53 UTC): all services up; api and dashboard-api health 200; DROPPED_MAX_SECONDS = 5 in worker-default, worker-quality, worker-ai, worker-callbacks and worker-retries; 0 tracebacks since the switch.
+- Not checked yet: a real 4-5 s dropped call being recorded (no result-reader jobs ran overnight: no handoffs after 6:45 PM CT). Check after the 12-11 daytime calls with the two queries in the 12-11 debrief (give-ups after 04:50 UTC should only be real GHL gaps).
+- Open: Kes resolves alert e15621bb.
