@@ -52,6 +52,44 @@ def test_caller_words_alone_are_never_a_violation():
     assert va.scan_call("human:I want the SQL course, is it free?\nbot:Thanks, a team member will call you back.", TERMS) is None
 
 
+# Shape of the real 2026-12-11 AI Receptionist call (name and email removed): a vendor pitched a "free vending machine";
+# the agent repeated the phrase two caller lines later and was flagged, with only "New Jersey." given to the judge.
+VENDING = (
+    "bot:Hey, you have reached Colaberry, School of Data & AI. How can I help you today?\n"
+    "human:Can you please connect me to the general manager?\n"
+    "bot:I'm not able to connect you directly to the general manager. Could you share your name?\n"
+    "human:My name is Pat, and this is about a free vending machine for drinks and snacks.\n"
+    "bot:Thanks, Pat. Could you share your email address so our team can follow up with you?\n"
+    "human:Pat at example dot com.\n"
+    "bot:Got it. And which state are you calling from?\n"
+    "human:New Jersey.\n"
+    "bot:Alright, New Jersey.\n\nCould you tell me a bit more about your request regarding the free vending machine for "
+    "drinks and snacks, so our team knows how to assist you?\n"
+)
+
+
+def test_regression_vending_call_gives_the_judge_the_callers_own_free_line():
+    f = va.scan_call(VENDING, TERMS)
+    assert f is not None and f.terms == ["free"]                 # still flagged by the word filter; the judge decides
+    assert "free vending machine" in f.excerpt
+    assert f.prior_human.startswith("Earlier: My name is Pat, and this is about a free vending machine")
+    assert f.prior_human.endswith("| Just before: New Jersey.")
+
+
+def test_without_an_earlier_caller_line_using_the_word_only_the_last_line_is_given():
+    f = va.scan_call("human:How much is it?\nhuman:Tell me.\nbot:The class is free.", TERMS)
+    assert f.prior_human == "Tell me."
+    assert va.scan_call("bot:Our class is free.", TERMS).prior_human is None
+
+
+def test_caller_context_always_keeps_the_last_line_and_fits_what_the_judge_reads():
+    humans = [f"line {i} is about the free thing " + "x" * 100 for i in range(10)] + ["L" * 300]
+    ctx = va._caller_context(humans, ["free"])
+    assert len(ctx) <= va.PRIOR_MAX_CHARS
+    assert ctx.endswith("Just before: " + "L" * 150)
+    assert "line 9 is about" in ctx and "line 0 is about" not in ctx     # the most recent earlier lines win
+
+
 @pytest.mark.parametrize("said", [
     "Go to training dot colaberry dot com slash start dash free to begin.",
     "Go to training.colaberry.com/start-free to begin.",

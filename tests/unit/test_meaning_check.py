@@ -65,6 +65,14 @@ def test_free_prompt_and_mixed_prompt():
     assert all(r in mixed for r in ("RULE retired course", "RULE employment", "RULE free"))
 
 
+def test_free_rule_clears_repeating_the_callers_own_free_thing_but_not_calling_our_class_free():
+    p = cj.prompt_for({"free"})
+    assert "only repeats or asks about something the lead or caller called free that is NOT Colaberry's" in p
+    assert "free vending machine?' -> not_offering" in p
+    assert "Lead: 'Is the class free?' Ours: 'Yes, the class is free.' -> offers" in p
+    assert "still broken, even when the lead asked whether it is free" in p
+
+
 def test_the_judge_is_given_the_prompt_for_the_flagged_category():
     c = MagicMock()
     c.chat_completion.return_value = {"verdict": "not_offering", "reason": "only a denial"}

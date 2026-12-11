@@ -3903,3 +3903,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Live (04:53 UTC): all services up; api and dashboard-api health 200; DROPPED_MAX_SECONDS = 5 in worker-default, worker-quality, worker-ai, worker-callbacks and worker-retries; 0 tracebacks since the switch.
 - Not checked yet: a real 4-5 s dropped call being recorded (no result-reader jobs ran overnight: no handoffs after 6:45 PM CT). Check after the 12-11 daytime calls with the two queries in the 12-11 debrief (give-ups after 04:50 UTC should only be real GHL gaps).
 - Open: Kes resolves alert e15621bb.
+
+## 2026-12-11 - Voice "free" alert on a vendor's call was a false alarm; checker fixed (branch fix/free-rule-caller-echo)
+- Alert (14:38 UTC): AI Receptionist call at 14:35 UTC, 79 s. The caller, a vendor, asked for the general manager "about a free vending machine for drinks and snacks"; the agent later asked about "the free vending machine". Nothing of Colaberry's was called free: no GHL prompt change needed. Meaning check split 1-1, so the flag stayed.
+- Cause: the "free" rule had no "only repeats what the lead said" exemption (course and employment rules do), and for voice calls the judge saw only the caller's last line ("New Jersey.").
+- Fix: `content_judge._RULE_FREE` now clears repeating or asking about something the caller called free that is not Colaberry's (two examples, including "Is the class free?" / "Yes, the class is free" -> broken). `voice_audit._caller_context` gives the judge earlier caller lines that used a flagged word plus the last line (at most 400 chars, last line never cut). Texts/emails unchanged. Spec 35 updated.
+- Tests: 4 new (vending-call regression, no-earlier-line, length limit, rule text); test_voice_audit + test_meaning_check 59 pass. Full unit suite 3460 passed, 133 skipped, same 7 known failures; ruff clean on changed files. Live read-only check on the server with the real model: the real call cleared 3 of 3 runs (6 of 6 reads); "Yes, our AI class is free" stayed flagged 3 of 3 (6 of 6).
+- Open: Kes resolves this alert (the call is already decided and will not be re-checked).

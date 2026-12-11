@@ -68,8 +68,32 @@ def _scannable(text: str, brand_phrases: tuple[str, ...]) -> str:
 class Finding:
     terms: list[str]
     excerpt: str            # the first bot turn that triggered a hit
-    prior_human: str | None  # what the caller said just before it (context for the judge)
+    prior_human: str | None  # caller context for the judge: earlier caller lines using a flagged word, then the last one
     course_only: bool       # every hit is a course name: the offer/not-offer judge may clear it
+
+
+PRIOR_MAX_CHARS = 400   # content_judge reads at most this much caller context
+
+
+def _caller_context(humans: list[str], hits: list[str]) -> str | None:
+    """What the judge sees of the caller before the flagged agent line: any EARLIER caller line that used a flagged word
+    (so it can tell the agent only repeated the caller, Kes 2026-12-11: a caller pitched a "free vending machine" and the
+    agent's repeat was flagged), then the line just before. Kept under PRIOR_MAX_CHARS so the last line is never cut."""
+    if not humans:
+        return None
+    last = humans[-1][:150]
+    earlier = [h[:120] for h in humans[:-1] if offer.forbidden_hits(h, tuple(hits))]
+    picked: list[str] = []
+    room = PRIOR_MAX_CHARS - len(last) - len("Just before: ")
+    for h in reversed(earlier):                     # the most recent ones first, if they do not all fit
+        cost = len(h) + 4
+        if room - cost < len("Earlier: "):
+            break
+        picked.insert(0, h)
+        room -= cost
+    if not picked:
+        return last
+    return "Earlier: " + " / ".join(picked) + " | Just before: " + last
 
 
 def scan_call(raw_transcript: str | None, terms: tuple[str, ...], brand_phrases: tuple[str, ...] = ()) -> Finding | None:
@@ -78,16 +102,16 @@ def scan_call(raw_transcript: str | None, terms: tuple[str, ...], brand_phrases:
     all_hits: list[str] = []
     excerpt = ""
     prior: str | None = None
-    last_human: str | None = None
+    humans: list[str] = []
     for who, txt in turns:
         if who == "human":
-            last_human = txt
+            humans.append(txt)
             continue
         hits = offer.forbidden_hits(_scannable(txt, brand_phrases), terms)
         if not hits:
             continue
         if not excerpt:
-            excerpt, prior = txt[:200], last_human
+            excerpt, prior = txt[:200], _caller_context(humans, hits)
         all_hits += [h for h in hits if h not in all_hits]
     if not all_hits:
         return None
