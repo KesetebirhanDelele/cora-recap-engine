@@ -682,8 +682,8 @@ def test_a_call_still_ringing_with_no_result_is_left_alone():
     assert svr.find_unanswered_call([call_msg(status="ringing")], since=T0, now=T0 + timedelta(hours=3)) is None
 
 
-@pytest.mark.parametrize("secs", [0, 1, 3])
-def test_a_completed_call_of_three_seconds_or_less_is_recorded_as_dropped(secs):
+@pytest.mark.parametrize("secs", [0, 1, 3, 4, 5])
+def test_a_completed_call_of_five_seconds_or_less_is_recorded_as_dropped(secs):
     found = svr.find_unanswered_call([call_msg(status="completed", duration=secs)], since=T0, now=T0 + timedelta(hours=2))
     assert found["id"] == "M1"
     p = svr.build_unanswered_payload(found, cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
@@ -696,10 +696,24 @@ def test_a_dropped_call_waits_an_hour_for_a_late_voice_ai_log():
     assert svr.find_unanswered_call([msg], since=T0, now=T0 + timedelta(minutes=63)) is not None
 
 
-@pytest.mark.parametrize("secs", [4, 6, 45, None])
+@pytest.mark.parametrize("secs", [6, 7, 45, None])
 def test_a_longer_or_unknown_completed_call_is_left_to_the_voice_ai_log(secs):
     assert svr.find_unanswered_call([call_msg(status="completed", duration=secs)], since=T0,
                                     now=T0 + timedelta(hours=3)) is None
+
+
+def test_regression_four_second_pickup_drop_of_2026_12_09_is_recorded_not_warned():
+    """Live case: GHL dialed 3 minutes after the handoff, 'completed', 4 seconds, no Voice AI log. Before the limit was 5
+    it waited 36 hours and raised shared_voice_no_result."""
+    msg = call_msg(status="completed", duration=4)
+    assert svr.find_unanswered_call([msg], since=T0, now=T0 + timedelta(minutes=50)) is None   # still waits the hour
+    found = svr.find_unanswered_call([msg], since=T0, now=T0 + timedelta(minutes=63))
+    p = svr.build_unanswered_payload(found, cora_contact_id=CORA_ID, ghl_contact_id=GHL_ID, reference="R")
+    assert p["call_status"] == "no-answer" and p["end_call_reason"] == svr.DROPPED_REASON
+
+
+def test_the_shortest_call_that_reached_the_agent_is_never_called_dropped():
+    assert svr.DROPPED_MAX_SECONDS < 6
 
 
 def test_a_dropped_call_is_recorded_with_no_follow_up():

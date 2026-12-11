@@ -3890,3 +3890,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - The "test test1" contact (aleem@colaberry.com) is a recap recipient, not someone running a test.
 - UNVERIFIED: that every Voice AI call emails these 6 (the agents' notification settings return 401 "token is not authorized for this scope" with our key); inferred from both 12-10 recaps going to the same 6 and the same pattern on 2026-10-14.
 - Open: someone should follow up with Marq (the AI Receptionist promised it); changing the recap list (e.g. drop "test test1", add Rose) is Kes's choice in each agent's GHL notification settings.
+
+## 2026-12-11 - shared_voice_no_result e15621bb was a 4-second pickup-drop; limit raised to 5 s (branch fix/shared-voice-dropped-5s, NOT committed)
+- Alert e15621bb (04:24 UTC): handoff be7c3409 (Cold Lead, +1972 number, GHL contact SJSTeEO9gMdn7o3FxxXU; a stale-recovery re-try) written 2026-12-09 16:10 UTC. GHL dialed at 16:13:20: "completed", 4 s, no Voice AI log = dropped before the agent spoke. The 12-06 rule only covered 3 s or less, so it waited 36 h and warned. False alarm; lead already closed as no_answer with nothing scheduled (correct). The same contact's earlier handoff a7729e2f (12-07) was in the known 12-07 GHL gap.
+- 7-day sweep of all 15 give-ups (read-only): 14 are the 12-07 GHL gap; this is the only one from the 4-5 s gap. Calls with a Voice AI log ran 6 to 30 s.
+- Fix: `shared_voice_result.DROPPED_MAX_SECONDS` 3 -> 5 (comment updated); 60-min settle, no-answer / dropped_at_pickup, no follow-up, no alert unchanged; 6 s+ without a log still waits. Spec 57 correction added.
+- Tests: test_shared_voice_result.py 183 pass (4 and 5 s now dropped, 6 and 7 s still wait, 12-09 regression, guard that the limit stays under 6); the new cases fail at the old limit of 3. Full unit suite 3456 passed, 133 skipped, same 7 known failures; ruff clean.
+- Not done: commit, merge, deploy (needs Kes's go). Kes can resolve alert e15621bb now.

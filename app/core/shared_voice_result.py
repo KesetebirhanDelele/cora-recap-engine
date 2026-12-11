@@ -202,9 +202,10 @@ UNANSWERED_ID_PREFIX = "ghlmsg-"
 NON_FINAL_CALL_STATUSES = frozenset({"", "ringing", "in-progress", "in_progress", "initiated", "queued"})
 # A call GHL marks "completed" that lasted only a moment and has NO Voice AI log was dropped at pickup: the voice agent
 # never spoke (live case 2026-12-05: 1 second). Recorded as no-answer. Every call that reached the voice agent showed
-# 6 seconds or more in its conversation record (60 of 60 checked, 2026-12-06), hence 3. Waits longer than other records,
-# so a late Voice AI log is never pre-empted.
-DROPPED_MAX_SECONDS = 3
+# 6 seconds or more in its conversation record (60 of 60 checked, 2026-12-06; 6 to 30 s again on 2026-12-11), so the
+# limit is 5: a 4-second pickup-drop on 2026-12-09 fell outside the old limit of 3 and waited 36 hours for a warning
+# (Kes, 2026-12-11). Waits longer than other records, so a late Voice AI log is never pre-empted.
+DROPPED_MAX_SECONDS = 5
 DROPPED_SETTLE = timedelta(minutes=60)
 DROPPED_REASON = "dropped_at_pickup"
 
