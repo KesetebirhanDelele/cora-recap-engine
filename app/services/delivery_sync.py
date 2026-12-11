@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.core import channel_health as ch
@@ -274,6 +274,29 @@ def _contact_email(settings: Any, contact_id: str) -> str | None:
     return email
 
 
+# Final content-check outcomes for one message. 'staff_seen' is not final (an employment hit still goes on to be flagged).
+DECIDED_KINDS = ("content_flag", "content_ok", INTERNAL_KIND)
+
+
+def _already_decided(session: Session | None, channel: str, message_id: str) -> bool:
+    """True when an earlier pass already recorded this message's content-check outcome (flagged, cleared by the judge, or
+    recorded as staff mail). The judge's own cache lives in memory only, so a restart or another process judged the same
+    message again; on 2026-12-10 three copies of a staff recap email cleared 2-0 at 23:25 were re-judged, split 1-1 and
+    alerted. One decision per message, kept in the database. An opt-out-answer flag is a different check and does not count."""
+    if session is None:
+        return False
+    try:
+        with session.begin_nested():               # a failed read must not abort the pass's other writes
+            row = session.execute(text("""
+            SELECT 1 FROM channel_events WHERE channel = :ch AND external_id = :x AND kind IN :kinds
+               AND (kind <> 'content_flag' OR error IS DISTINCT FROM 'answered_opt_out') LIMIT 1""").bindparams(
+                bindparam("kinds", expanding=True)), {"ch": channel, "x": message_id, "kinds": list(DECIDED_KINDS)}).fetchone()
+        return row is not None
+    except Exception as exc:                           # cannot tell: check it again (fail closed, as before this guard)
+        logger.warning("delivery_sync: could not read earlier content decision for %s: %s", message_id, exc)
+        return False
+
+
 def _flag_content(session: Session, settings: Any, m: dict, channel: str, cid: str, at: datetime, now: datetime,
                   conv_msgs: list[dict] | None = None, llm_budget: list[int] | None = None) -> None:
     """Record outbound text / email that names a retired course or makes an employment claim (content audit). Never raises.
@@ -305,6 +328,8 @@ def _flag_content(session: Session, settings: Any, m: dict, channel: str, cid: s
         scan = ca.strip_brand(body, ca.parse_brand_phrases(cfg("brand_phrases", None)))
         hits = ca.forbidden_in(scan, ca.audit_terms(offer.parse_terms(cfg("offer_forbidden_terms", None)),
                                                      cfg("audit_extra_employment_terms", None)))
+        if hits and _already_decided(session, channel, m["id"]):
+            return                                     # decided on an earlier pass: never judge (or alert on) it again
         verdict = None
         meaning: dict = {}
         if hits and ca.is_staff_sender(m, ca.staff_user_ids(cfg("admissions_assistants", None), cfg("ipbc_assistants", None), cfg("support_staff_roster", None),
