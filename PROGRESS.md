@@ -3916,3 +3916,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Live: 13 of 13 services running; api and dashboard-api health 200; new caller-context helper and new free-rule wording present in worker-quality and worker-default; 0 tracebacks in the first 3 minutes.
 - Not checked yet: a real call going through the new check. No voice call has been audited since 14:38 UTC (no new AI Receptionist call logs yet). Check later: `select kind, count(*) from channel_events where channel='voice' and checked_at > '2026-12-11 15:45:22+00' group by 1;` should show voice_seen rows, and content_ok rows only for calls where the agent repeated the caller.
 - Open: Kes resolves the vending-call alert.
+
+## 2026-12-13 - One lead's stored phone corrected (Kes approved); all lead numbers checked against GHL
+- Cause of one shared_voice_no_result alert: a lead's `lead_state.normalized_phone` held a former outbound caller ID (saved since April), so voicemail retries targeted our own line. Changed that one row to the lead's own number; audit_log action `phone_corrected`. No code change, no deploy, no jobs created.
+- Read-only check of all 9,081 lead_state rows (all phone-keyed) against 17,144 GHL contacts: 0 rows where stored phone differs from the lead key; 3 numbers not on any GHL contact (1 obvious test, 2 from May, nothing pending); 2 rows are our own outbound lines (nothing pending).
+- Limit: only 828 leads have a recorded GHL contact link; the rest were matched by number, not by person. How April saved the caller ID was not traced.
