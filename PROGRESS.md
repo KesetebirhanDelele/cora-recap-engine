@@ -3947,3 +3947,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Built (spec 50 addendum 12-14): our last message as labelled context (quoted part, else our last outbound email/text before theirs); declines_offer -> opt-out review as not_interested, no card; summary limited to what they wrote; email-card notice "Unanswered email waiting for review", "Who should reply". Call cards and the staff email after approval unchanged.
 - Tests: new test_unanswered_email_context.py 11 pass; four deliberate breaks caught; full unit suite 3473 passed, 133 skipped, same 7 known failures; ruff clean. Real model, 4 emails: his -> decline with context (summary accurate); "call me tomorrow 2 pm" -> call; "paid, cannot log in" -> follow up; "Not right now, maybe next year" -> decline (to review).
 - Cost: one extra GHL conversation read per email only when it quotes nothing; model call unchanged in number.
+
+## 2026-12-14 - DEPLOYED: unanswered-email context, declines, summaries, wording (40392c6, about 11:08 AM CT Mon)
+- Backup first: /root/backups/pre-email-context-20261214-1706.sql.gz (250M, gzip test ok). Merged into feat/ghl-call-conversation-sync and pushed; Hetzner rebuilt with up -d --build.
+- Live: 13 of 13 services running; api and dashboard-api health 200; new code present in the worker images; 0 error/traceback log lines in 4 min; 0 new exceptions and 0 failed jobs in 10 min; 19 jobs completed in 4 min.
+- Not checked yet: a real unanswered email through the new path (new notice wording, a decline landing on the opt-out review list). Card 7b07edad (Christopher) unchanged: Kes to reject it.
