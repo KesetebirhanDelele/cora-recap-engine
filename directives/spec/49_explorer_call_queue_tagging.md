@@ -374,3 +374,26 @@ When the links check fails, the run still tags new contacts and records other ex
 - 85 of 100 linked: a real leaver still leaves;
 - an incomplete read: nobody leaves;
 - the job raises exactly one `explorer_feed_links_missing` exception.
+
+## Addendum (2026-12-14): "left the feed" is decided by enrollment id, not by link share
+
+**What happened.** On 2026-12-14 the feed had 111 rows: 55 with a GHL link in our location, 13 in another sub-account,
+43 without a link. The 12-09 link-share check (55 < 55.5) blocked all left-feed exits and raised
+`explorer_feed_links_missing`, although all 30 people on Rose's list who were still in the feed were matched and 3
+had genuinely left. Missing links only stop people being ADDED; they say nothing about who left.
+
+**Rule (replaces the link-share rule above).** A contact on the list is exited as `left_feed` only when all hold:
+- the feed was read to the end, is non-empty and under the batch cap;
+- at least half the rows (`FEED_MIN_ID_SHARE = 0.5`) carry an `enrollment_id`;
+- the contact has a stored `enrollment_id` and it is NOT among the feed's enrollment ids.
+A contact matched by link is in the feed as before. No stored enrollment id -> never exited as left_feed (all 33
+open contacts had one on 12-14). Low link share is logged only; it raises nothing.
+
+When the id check fails: `error_message` = `feed enrollment ids missing: <n> of <total> rows have one; no left-feed
+exits`, and the daily job raises one `explorer_feed_ids_missing` warning exception (replaces
+`explorer_feed_links_missing`).
+
+**Evals** (`tests/unit/test_explorer_queue_service.py`): 0 of 104 links but ids present: nobody leaves, no alert;
+12-14 shape (55/13/43): a real leaver leaves, a person with a missing link stays, no alert; ids missing on all rows:
+nobody leaves and the message is set; no stored id: stays; incomplete read: nobody leaves; job raises exactly one
+`explorer_feed_ids_missing`. Deliberate breaks (old per-feed rule; id-share check off) are caught.

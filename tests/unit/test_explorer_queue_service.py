@@ -219,7 +219,7 @@ def test_worker_entrypoints_exist_with_the_names_main_imports():
 
 def test_tagged_contact_missing_from_feed_gets_left_queue_tag(session):
     run(session)
-    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", enrollment_id="gone-id", tagged_at=T0))
     session.commit()
     r, c = run(session, lookup=lambda cid: {"contact": {"tags": ["ent-priority-call"]}}, now=T0 + timedelta(days=1))
     assert ("GONE", "ent-out-left-queue") in [(a.args[0], a.args[1]) for a in c.add_contact_tag.call_args_list]
@@ -229,7 +229,7 @@ def test_tagged_contact_missing_from_feed_gets_left_queue_tag(session):
 
 def test_left_queue_rule_is_skipped_when_feed_is_at_the_cap(session):
     run(session)
-    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", enrollment_id="gone-id", tagged_at=T0))
     session.commit()
     # cap 6 == fixture size: the list may be truncated, so absence proves nothing
     r, c = run(session, st=settings(explorer_queue_batch_cap=6),
@@ -248,13 +248,17 @@ class _Feed:
         return FeedResult(view=view, rows=self._rows, total=len(self._rows), complete=self._complete)
 
 
-def _rows(n_linked, n_blank):
+def _rows(n_linked, n_blank, n_other=0, ids=True):
     from app.services.explorer_queue_feed import FeedRow
-    url = "https://app.gohighlevel.com/v2/location/LOCA/contacts/detail/{}"
-    return ([FeedRow(enrollment_id=f"e{i}", name=None, ghl_url=url.format(f"C{i}"), primary_state="NEW_EXPLORER", score=30.0, rank=i)
+    url = "https://app.gohighlevel.com/v2/location/{}/contacts/detail/{}"
+    def eid(x):
+        return x if ids else None
+    return ([FeedRow(enrollment_id=eid(f"e{i}"), name=None, ghl_url=url.format("LOCA", f"C{i}"), primary_state="NEW_EXPLORER", score=30.0, rank=i)
              for i in range(n_linked)]
-            + [FeedRow(enrollment_id=f"b{i}", name=None, ghl_url=None, primary_state="NEW_EXPLORER", score=30.0, rank=100 + i)
-               for i in range(n_blank)])
+            + [FeedRow(enrollment_id=eid(f"b{i}"), name=None, ghl_url=None, primary_state="NEW_EXPLORER", score=30.0, rank=100 + i)
+               for i in range(n_blank)]
+            + [FeedRow(enrollment_id=eid(f"o{i}"), name=None, ghl_url=url.format("OTHER", f"O{i}"), primary_state="NEW_EXPLORER", score=30.0, rank=200 + i)
+               for i in range(n_other)])
 
 
 def _run_feed(session, feed, now):
@@ -266,29 +270,54 @@ def _run_feed(session, feed, now):
     return r, client
 
 
+def _on_list(session, cid, enrollment_id):
+    session.add(ExplorerQueueContact(ghl_contact_id=cid, ghl_location_id="LOCA", enrollment_id=enrollment_id, tagged_at=T0))
+
+
 def test_feed_with_no_links_takes_nobody_off_the_list(session):
-    """2026-12-09: every ghl_url came back empty and all 47 on Rose's list were exited as left_feed. Never again."""
-    for cid in ("ON1", "ON2"):
-        session.add(ExplorerQueueContact(ghl_contact_id=cid, ghl_location_id="LOCA", tagged_at=T0))
+    """2026-12-09: every ghl_url came back empty and all 47 on Rose's list were exited as left_feed. Never again:
+    their enrollment ids are still in the feed, so they are still in it."""
+    _on_list(session, "ON1", "b0")
+    _on_list(session, "ON2", "b1")
     session.commit()
     r, c = _run_feed(session, _Feed(_rows(0, 104)), T0 + timedelta(days=1))
     assert [session.get(ExplorerQueueContact, x).drained_at for x in ("ON1", "ON2")] == [None, None]
     assert not c.add_contact_tag.called
-    assert r.error_message.startswith("feed links missing: 0 of 104")
+    assert r.error_message is None
 
 
-def test_feed_with_most_links_missing_takes_nobody_off_the_list(session):
-    session.add(ExplorerQueueContact(ghl_contact_id="ON1", ghl_location_id="LOCA", tagged_at=T0))
+def test_2026_12_14_half_links_real_leaver_leaves_and_no_alert(session):
+    """12-14 shape: 55 linked here, 13 other sub-account, 43 without a link. A person whose enrollment id is gone
+    leaves; a person whose link is missing today but whose id is present stays; no alert."""
+    _on_list(session, "GONE", "gone-id")
+    _on_list(session, "NOLINK", "b7")
     session.commit()
-    r, c = _run_feed(session, _Feed(_rows(4, 6)), T0 + timedelta(days=1))
-    assert session.get(ExplorerQueueContact, "ON1").drained_at is None
-    assert not any(a.args[0] == "ON1" for a in c.add_contact_tag.call_args_list)
-    assert r.error_message.startswith("feed links missing: 4 of 10")
+    r, c = _run_feed(session, _Feed(_rows(55, 43, n_other=13)), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "GONE").exit_reason == "left_feed"
+    assert session.get(ExplorerQueueContact, "NOLINK").drained_at is None
+    assert not any(a.args[0] == "NOLINK" for a in c.add_contact_tag.call_args_list)
+    assert r.error_message is None
+
+
+def test_feed_with_most_enrollment_ids_missing_takes_nobody_off_the_list(session):
+    _on_list(session, "GONE", "gone-id")
+    session.commit()
+    r, c = _run_feed(session, _Feed(_rows(40, 60, ids=False)), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "GONE").drained_at is None
+    assert not any(a.args[0] == "GONE" for a in c.add_contact_tag.call_args_list)
+    assert r.error_message.startswith("feed enrollment ids missing: 0 of 100")
+
+
+def test_contact_without_stored_enrollment_id_is_never_taken_off_as_left_feed(session):
+    session.add(ExplorerQueueContact(ghl_contact_id="NOID", ghl_location_id="LOCA", tagged_at=T0))
+    session.commit()
+    _run_feed(session, _Feed(_rows(85, 15)), T0 + timedelta(days=1))
+    assert session.get(ExplorerQueueContact, "NOID").drained_at is None
 
 
 def test_normal_day_some_links_missing_still_takes_leavers_off(session):
     """Normal days have 8-20 of ~100 rows without a link: a contact truly gone from the feed still leaves."""
-    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    _on_list(session, "GONE", "gone-id")
     session.commit()
     r, c = _run_feed(session, _Feed(_rows(85, 15)), T0 + timedelta(days=1))
     assert session.get(ExplorerQueueContact, "GONE").exit_reason == "left_feed"
@@ -297,15 +326,15 @@ def test_normal_day_some_links_missing_still_takes_leavers_off(session):
 
 def test_feed_not_read_to_the_end_takes_nobody_off_the_list(session):
     """The run already logged 'left the feed exits are off' for an incomplete read; now it is actually true."""
-    session.add(ExplorerQueueContact(ghl_contact_id="GONE", ghl_location_id="LOCA", tagged_at=T0))
+    _on_list(session, "GONE", "gone-id")
     session.commit()
     _run_feed(session, _Feed(_rows(10, 0), complete=False), T0 + timedelta(days=1))
     assert session.get(ExplorerQueueContact, "GONE").drained_at is None
 
 
-def test_the_daily_job_raises_one_warning_when_feed_links_are_missing():
+def test_the_daily_job_raises_one_warning_when_feed_ids_are_missing():
     from app.worker.jobs import explorer_queue_jobs as j
-    run_obj = SimpleNamespace(error_message="feed links missing: 0 of 104 rows usable; no left-feed exits")
+    run_obj = SimpleNamespace(error_message="feed enrollment ids missing: 0 of 104 rows have one; no left-feed exits")
     job = SimpleNamespace(id="J1")
     sess = MagicMock()
     with patch("app.db.get_sync_session") as gs, \
@@ -318,4 +347,4 @@ def test_the_daily_job_raises_one_warning_when_feed_links_are_missing():
         gs.return_value.__enter__.return_value = sess
         j.explorer_queue_sync_job("J1")
     types = [c.kwargs["type"] for c in ce.call_args_list]
-    assert types == ["explorer_feed_links_missing"]
+    assert types == ["explorer_feed_ids_missing"]

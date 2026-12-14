@@ -3928,3 +3928,10 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Kes said send. Sent 2026-12-14 02:54 UTC (8:54 PM CT Dec 13): rows=5, matched 5, written 5, unmatched 0, unchanged 0, rejected 0; 0 dropped at send-time recheck.
 - Reply to Ali sent by Kes 2026-12-14 03:11 UTC (9:11 PM CT Dec 13): 5 Cora calls sent and stored; Cora stays out of the daily send for now.
 - Not asked (Kes removed it from the reply): confirmation that the Taiwo contact (27MtMGGXCXkk5nIVikwB) from the Dec 3 catch-up is stored with caller = taiwo. Still unconfirmed; low risk (1 Taiwo row vs 57 Rose). Not an open action unless Kes revives it. Not checked: why one Cora call to a tagged Explorer is dated Nov 27 (after spec 51); likely tagged later.
+
+## 2026-12-14 - Explorer alert explorer_feed_links_missing (0b1d59d7, 13:12 UTC): mostly a false alarm; fix built (branch fix/explorer-left-feed-by-enrollment; Kes approved commit, push and deploy)
+- Found (read only): links returned 12-11 (not a repeat of 12-09). Run fc4db0c3 read 111 rows, complete: 55 linked here, 13 other sub-account, 43 no link. 55 < 55.5 (50% rule) blocked left-feed exits. Link share has drifted: 70% (12-11), 56%, 52%, 49.5% (12-14).
+- Live feed vs Rose's 33 open: 30 matched by link, 0 lost a link, 3 not in the feed at all (real leavers, held one day by the check). All 33 have a stored enrollment_id.
+- Fix: left_feed exit now needs the contact's own enrollment_id absent from a complete feed, and at least half the rows carrying an enrollment_id (FEED_MIN_ID_SHARE). Link share only logged. Alert renamed explorer_feed_ids_missing. Spec 49 addendum 12-14.
+- Tests: test_explorer_queue_service.py 23 pass; two deliberate breaks caught; full unit suite 3462 passed, 133 skipped, the same 7 known failures; ruff clean.
+- Expected on first run after deploy: the 3 leavers exit as left_feed; no alert while ids are present. Open: 43 rows (39%) without a link, including Ali's ranks 1, 5, 6, 7, cannot be added to Rose's list (Ali's feed). Old alert 0b1d59d7 to resolve after deploy.

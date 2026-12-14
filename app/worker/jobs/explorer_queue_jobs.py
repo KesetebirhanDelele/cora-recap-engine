@@ -91,13 +91,13 @@ def explorer_queue_sync_job(job_id: str) -> None:
             if push_ok:
                 # mode="apply": still a no-op unless explorer_queue_tagging_enabled is on.
                 run = run_explorer_queue_cycle(session, settings, mode="apply")
-                from app.services.explorer_queue import FEED_LINKS_MISSING
+                from app.services.explorer_queue import FEED_IDS_MISSING
 
-                if (getattr(run, "error_message", None) or "").startswith(FEED_LINKS_MISSING):
+                if (getattr(run, "error_message", None) or "").startswith(FEED_IDS_MISSING):
                     # Nobody was taken off the list; tell Kes once (one email per open problem, spec 30).
                     create_exception(
                         session,
-                        type="explorer_feed_links_missing",
+                        type="explorer_feed_ids_missing",
                         context={"job_id": job.id, "detail": run.error_message},
                         severity="warning",
                         entity_type="system",

@@ -78,9 +78,10 @@ def _apply_decision(client: Any, d: L.Decision, settings: Any, mode_flags: Any) 
     return True, d.write_score is not None, d.write_summary is not None
 
 
-# Below this share of feed rows with a usable GHL link, the feed cannot say who left the list (normal days: 80-92%).
-FEED_MIN_LINKED_SHARE = 0.5
-FEED_LINKS_MISSING = "feed links missing"
+# "Left the feed" is decided by Ali's enrollment id, not by the GHL link: a row whose link is missing still shows the
+# person is in the feed. Below this share of rows carrying an enrollment id, the feed cannot say who left the list.
+FEED_MIN_ID_SHARE = 0.5
+FEED_IDS_MISSING = "feed enrollment ids missing"
 
 
 def run_explorer_queue_cycle(
@@ -168,15 +169,21 @@ def run_explorer_queue_cycle(
             )
 
         # Only trust "vanished from the feed" when the feed looks complete: non-empty, below the row cap, read to the
-        # end, AND most rows carry a usable GHL link. A feed whose links are missing cannot say who left: on 2026-12-09
-        # every ghl_url came back empty and all 47 people on Rose's list were exited as "left_feed".
+        # end, AND most rows carry an enrollment id. A person leaves only when their own enrollment id is absent:
+        # on 2026-12-09 every ghl_url came back empty and all 47 people on Rose's list were exited as "left_feed",
+        # and on 2026-12-14 a link-share check blocked 3 real leavers although all 33 on the list were matched.
+        feed_enrollment_ids = {row.enrollment_id for row in result.rows if row.enrollment_id}
+        with_id = sum(1 for row in result.rows if row.enrollment_id)
+        ids_ok = with_id >= len(result.rows) * FEED_MIN_ID_SHARE
+        feed_complete = (0 < len(result.rows) < settings.explorer_queue_batch_cap and result.complete and ids_ok)
+        if result.rows and not ids_ok:
+            logger.error("explorer_queue: only %d of %d feed rows have an enrollment id; 'left the feed' exits are "
+                         "off this run", with_id, len(result.rows))
+            run.error_message = f"{FEED_IDS_MISSING}: {with_id} of {len(result.rows)} rows have one; no left-feed exits"
         linked = sum(1 for row in result.rows if parsed[row.ghl_url] and parsed[row.ghl_url][0] == allowed_location)
-        links_ok = linked >= len(result.rows) * FEED_MIN_LINKED_SHARE
-        feed_complete = (0 < len(result.rows) < settings.explorer_queue_batch_cap and result.complete and links_ok)
-        if result.rows and not links_ok:
-            logger.error("explorer_queue: only %d of %d feed rows have a usable GHL link; 'left the feed' exits are "
-                         "off this run", linked, len(result.rows))
-            run.error_message = f"{FEED_LINKS_MISSING}: {linked} of {len(result.rows)} rows usable; no left-feed exits"
+        if result.rows and linked < len(result.rows) * 0.5:
+            # Not an error: those rows only cannot be ADDED to Rose's list. Counted in skipped_no_ghl_url.
+            logger.warning("explorer_queue: %d of %d feed rows have a GHL link in our location", linked, len(result.rows))
         feed_ids: set[str] = set()
         pairs: list[tuple[FeedRow | None, L.Decision]] = []
         for row in result.rows:
@@ -211,7 +218,9 @@ def run_explorer_queue_cycle(
                 failed += 1
                 logger.warning("explorer_queue: could not read contact_id=%s: %s", cid, exc)
                 continue
-            exit_ = L.decide_exit(to_logic_state(st), tags, last_connected.get(cid), left_feed=feed_complete)
+            # No stored enrollment id: we cannot prove the person left, so they stay (all open rows have one, 12-14).
+            left = feed_complete and bool(st.enrollment_id) and st.enrollment_id not in feed_enrollment_ids
+            exit_ = L.decide_exit(to_logic_state(st), tags, last_connected.get(cid), left_feed=left)
             callback = L.TAG_OUT_CALLBACK in tags
             if exit_ is not None:
                 reason, add_tags = exit_
