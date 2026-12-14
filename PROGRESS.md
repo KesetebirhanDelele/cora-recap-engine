@@ -3952,3 +3952,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Backup first: /root/backups/pre-email-context-20261214-1706.sql.gz (250M, gzip test ok). Merged into feat/ghl-call-conversation-sync and pushed; Hetzner rebuilt with up -d --build.
 - Live: 13 of 13 services running; api and dashboard-api health 200; new code present in the worker images; 0 error/traceback log lines in 4 min; 0 new exceptions and 0 failed jobs in 10 min; 19 jobs completed in 4 min.
 - Not checked yet: a real unanswered email through the new path (new notice wording, a decline landing on the opt-out review list). Card 7b07edad (Christopher) unchanged: Kes to reject it.
+
+## 2026-12-14 - Ali confirmed the Explorer call fields (email 6:36 AM CT)
+- Taiwo contact 27MtMGGXCXkk5nIVikwB stored with reached = true, call_outcome = reached, caller = taiwo. CLOSES the "Taiwo unconfirmed" item of 12-03 and 12-13. Ali now holds Dec 8 3:12 PM CT (later Taiwo call via the daily send; he keeps the most recent); our staff_call_quality shows a connected Taiwo call at 2026-12-08 21:12:49Z, matching.
+- All 5 Cora (cora_ai) rows stored, written 8:54 PM CT Dec 13; none paused his outreach (pause rule working).
+- Ali agrees Cora stays out of the daily send. Daily push unchanged. Nothing open on this thread.
