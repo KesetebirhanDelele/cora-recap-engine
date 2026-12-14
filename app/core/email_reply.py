@@ -32,9 +32,9 @@ def visible_text(body: str | None) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
-def reply_text(body: str | None) -> str:
-    """Only the lead's own new words: everything before the quoted original. If a marker sits at the very start (nothing
-    written above it) the whole text is returned, so a forwarded message is never reduced to an empty string."""
+def split_reply(body: str | None) -> tuple[str, str]:
+    """(the lead's own new words, the quoted original under them). If a marker sits at the very start (nothing written above
+    it) the whole text is the reply and nothing is quoted, so a forwarded message is never reduced to an empty string."""
     text = visible_text(body)
     cut = len(text)
     for pattern in _QUOTE_MARKERS:
@@ -42,7 +42,12 @@ def reply_text(body: str | None) -> str:
         if m and m.start() < cut:
             cut = m.start()
     head = text[:cut].strip()
-    return head if head else text
+    return (head, text[cut:].strip()) if head else (text, "")
+
+
+def reply_text(body: str | None) -> str:
+    """Only the lead's own new words: everything before the quoted original (see split_reply)."""
+    return split_reply(body)[0]
 
 
 # "Stop", "please unsubscribe", "stop calling me", "Stop Best regards, Name" (tags can put the sign-off on the same line).

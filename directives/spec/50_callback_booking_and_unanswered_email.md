@@ -88,3 +88,32 @@ No calendar returns a meeting location (Zoom) through the API (`locationConfigur
 - An unanswered email is skipped (stat `skipped_opt_out`) when the writer did not ask for a call AND either the opt-out rules (spec/36) read it as stop / not interested / wrong person, or the email analysis returns the new field `asks_to_stop`.
 - When only the analysis saw it, one opt-out review row is added so a person decides about DND.
 - An email that also asks for a call, and a complaint with no request to stop, are still followed up. An email that OPENS with "stop emailing me" stays skipped (2026-11-17 rule), even if a call is asked for later in it.
+
+## Addendum (2026-12-14): context, declines, summaries, notice wording
+
+**What happened.** A lead replied "No. You make millions of dollars of of this program when one trains Claude." to our
+"are you still interested?" email. The check sent the model only his words (our quoted email is cut off since 2026-11-17),
+so it could not tell what "No" answered. It put the email on the Call-back Follow-ups card, the notice to Kes read
+"Call-back request waiting for approval" with "Staff needed: Roselen Flores", and the summary invented that he was "unhappy
+with the training process".
+
+**Rules.**
+1. Context: the model gets OUR LAST MESSAGE as a separate, labelled section ("context only, not their words"): the quoted
+   part of their email (`email_reply.split_reply`), or else our last outbound email/text before their email from the GHL
+   conversation (`our_last_message`, any sender). A read failure means no context, never a lost follow-up. Their words and
+   ours are never mixed (2026-11-17 rule stands).
+2. Declines: the model also returns `declines_offer`. Yes (and no call asked for) -> no card; the email goes to the opt-out
+   review list as `not_interested` (scope email, phrase "email analysis: said no to our offer"); counted as `declined`.
+   An email that says no AND asks for a call is still followed up.
+3. Summary: only what they wrote (and what they were answering); never added background such as being a student, in
+   training or having paid.
+4. Notice wording for email cards: subject `[Cora] Unanswered email waiting for review: <name>`, "Who should reply" in
+   place of "Staff needed". Call cards are unchanged. The staff email after approval is unchanged.
+
+**Evals.** `tests/unit/test_unanswered_email_context.py` (11): his exact email -> context passed, no card, review as not
+interested; fallback to our last email before theirs (later, call and older messages ignored); unreadable conversation ->
+no context, still followed up; "no, but call me" -> followed up; email notice wording; injected analysers still get only
+their words. Deliberate breaks (no context, no decline rule, old subject, words mixed with ours) are each caught.
+Real model check 2026-12-14 (4 emails, with and without context): his email -> declines yes, summary "not interested in
+the Accelerator" (without context: "disagreement regarding the financial aspect"); "call me tomorrow at 2 pm" -> call;
+"paid but cannot log in" -> follow up, not a decline; "Not right now, maybe next year" -> decline (goes to review).
