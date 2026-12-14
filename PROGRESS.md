@@ -3935,3 +3935,8 @@ TO DO / QUERIES: (1) Kes: tell Ali the new field key; (2) Kes: approve repeat pu
 - Fix: left_feed exit now needs the contact's own enrollment_id absent from a complete feed, and at least half the rows carrying an enrollment_id (FEED_MIN_ID_SHARE). Link share only logged. Alert renamed explorer_feed_ids_missing. Spec 49 addendum 12-14.
 - Tests: test_explorer_queue_service.py 23 pass; two deliberate breaks caught; full unit suite 3462 passed, 133 skipped, the same 7 known failures; ruff clean.
 - Expected on first run after deploy: the 3 leavers exit as left_feed; no alert while ids are present. Open: 43 rows (39%) without a link, including Ali's ranks 1, 5, 6, 7, cannot be added to Rose's list (Ali's feed). Old alert 0b1d59d7 to resolve after deploy.
+
+## 2026-12-14 - DEPLOYED: Explorer left-feed by enrollment id (f8bbb9a, about 9:31 AM CT Mon)
+- Backup first: /root/backups/pre-explorer-enrollment-20261214-1530.sql.gz (250M, gzip test ok). Merged into feat/ghl-call-conversation-sync and pushed; Hetzner rebuilt with up -d --build.
+- Live: 13 of 13 services running; api and dashboard-api health 200; worker image has FEED_MIN_ID_SHARE and explorer_feed_ids_missing; 0 error/traceback log lines in 5 min; 0 new exceptions and 0 failed jobs in 30 min; 18 jobs completed in 10 min. Next Explorer run pending 2026-12-15 13:11 UTC (7:11 AM CT).
+- Not checked yet: a real run through the new rule. Expect the 3 leavers to exit as left_feed and no alert. Kes to resolve alert 0b1d59d7 on the dashboard.
