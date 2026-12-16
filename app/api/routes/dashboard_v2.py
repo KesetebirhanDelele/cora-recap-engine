@@ -1035,6 +1035,86 @@ def get_signup_intake(days: int = Query(30, ge=1, le=180), session: Session = De
     return signup_intake.get_trend(session, days)
 
 
+# ── Admissions call & appointment report (spec/59) ───────────────────────────
+
+def _admissions_params(
+    period: str = Query("week", pattern="^(day|week|month|year|custom)$"),
+    day: str | None = Query(None, alias="date", description="any day in the period (YYYY-MM-DD, Central); default today"),
+    start: str | None = Query(None, description="custom range start (YYYY-MM-DD)"),
+    end: str | None = Query(None, description="custom range end (YYYY-MM-DD)"),
+    direction: str | None = Query(None, pattern="^(outbound|inbound)$"),
+    who: str | None = Query(None, max_length=64),
+    outcome: str | None = Query(None, max_length=20),
+    caller: str | None = Query(None, pattern="^(first|returning)$"),
+    disposition: str | None = Query(None, max_length=20),
+    calendar: str | None = Query(None, max_length=64),
+) -> dict[str, Any]:
+    from datetime import date as _date
+
+    from app.core import admissions_report as ar
+
+    try:
+        if period == "custom":
+            if not start or not end:
+                raise ValueError("start and end are required for a custom range")
+            s_, e_ = _date.fromisoformat(start), _date.fromisoformat(end)
+            if e_ < s_ or (e_ - s_).days > 731:
+                raise ValueError("end must be on or after start, at most two years apart")
+        else:
+            anchor = _date.fromisoformat(day) if day else datetime.now(ar.CENTRAL).date()
+            s_, e_ = ar.period_range(period, anchor)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"period": period, "start": s_, "end": e_, "calendar": calendar,
+            "filters": ar.CallFilters(direction, who, outcome, caller, disposition)}
+
+
+@router.get("/admissions-report")
+def get_admissions_report(p: dict = Depends(_admissions_params), session: Session = Depends(get_db)) -> dict[str, Any]:
+    """Calls, true outcomes (GHL status, then the staff comment, then the live-person check), failed calls and
+    appointments for one period, with the previous period for comparison (spec/59)."""
+    from app.config import get_settings
+    from app.services import admissions_report
+
+    return admissions_report.build_report(session, get_settings(), p["start"], p["end"], p["period"], p["filters"],
+                                          calendar=p["calendar"])
+
+
+def _csv_response(body: str, name: str):
+    from fastapi.responses import Response
+
+    return Response(content="\ufeff" + body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/admissions-report/calls.csv")
+def get_admissions_calls_csv(p: dict = Depends(_admissions_params), session: Session = Depends(get_db)):
+    """The call rows behind the report, same filters (spec/59)."""
+    from app.config import get_settings
+    from app.core import admissions_report as ar
+    from app.services import admissions_report
+
+    rep = admissions_report.build_report(session, get_settings(), p["start"], p["end"], p["period"], p["filters"],
+                                         with_appointments=False)
+    return _csv_response(admissions_report.to_csv(rep["calls"], ar.CALL_CSV_COLUMNS),
+                         f"admissions-calls-{p['start']}-to-{p['end']}.csv")
+
+
+@router.get("/admissions-report/appointments.csv")
+def get_admissions_appointments_csv(p: dict = Depends(_admissions_params), session: Session = Depends(get_db)):
+    """The appointment rows behind the report (booked or held in the period) (spec/59)."""
+    from app.config import get_settings
+    from app.core import admissions_report as ar
+    from app.services import admissions_report
+
+    rep = admissions_report.build_report(session, get_settings(), p["start"], p["end"], p["period"], p["filters"],
+                                         calendar=p["calendar"])
+    if rep["appointments"] is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=rep["appointment_error"])
+    return _csv_response(admissions_report.to_csv(rep["appointments"]["rows"], ar.APPOINTMENT_CSV_COLUMNS),
+                         f"admissions-appointments-{p['start']}-to-{p['end']}.csv")
+
+
 @router.get("/delivery-health/{channel}")
 def get_delivery_health_detail(
     channel: str = Path(..., pattern="^(email|sms|call)$"), session: Session = Depends(get_db),

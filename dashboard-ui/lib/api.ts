@@ -755,3 +755,89 @@ export async function sendTestCorrection(
 ): Promise<{ status: "sent" | "skipped" | "shadow"; reason?: string; correction_text?: string }> {
   return post("/dashboard/actions/send-test-correction", { channel });
 }
+
+// ── Admissions call & appointment report (spec/59) ───────────────────────────
+
+export interface AdmissionsQuery {
+  period: "day" | "week" | "month" | "year" | "custom";
+  date?: string;
+  start?: string;
+  end?: string;
+  direction?: string;
+  who?: string;
+  outcome?: string;
+  caller?: string;
+  disposition?: string;
+  calendar?: string;
+}
+
+export interface AdmissionsCallKpis {
+  calls_placed: number; calls_placed_per_day: number | null; calls_received: number; calls_received_per_day: number | null;
+  ai_calls: number; staff_calls: number; ai_share: number | null; connected: number; connect_rate: number | null;
+  voicemail_reach: number | null; inbound_answered: number; inbound_answered_by_staff: number; inbound_missed: number;
+  inbound_answer_rate: number | null; first_time_callers: number; first_time_answered: number;
+  first_time_answered_by_staff: number; first_time_missed: number; first_time_answer_rate: number | null;
+  failed: number; comments_linked: number;
+}
+
+export interface AdmissionsCallRow {
+  date: string; time: string; lead_name: string; contact_id: string | null; direction: string; who: string;
+  outcome: string; outcome_label: string; outcome_source: string; duration_seconds: number;
+  first_time_caller: boolean | null; disposition: string; failure_reason: string; comment: string;
+}
+
+export interface AdmissionsApptCounts {
+  new: number; confirmed: number; showed: number; noshow: number; cancelled: number; rescheduled: number; invalid: number;
+  total: number;
+}
+
+export interface AdmissionsApptKpis {
+  booked: AdmissionsApptCounts; held: AdmissionsApptCounts; show_rate: number | null;
+  future: { title: string; start: string; advisor: string }[]; calls_per_booked: number | null; rescheduled_note: string;
+}
+
+export interface AdmissionsApptRow {
+  lead: string; date_booked: string; appointment_date: string; weekday: string; time: string; advisor: string;
+  calendar: string; status: string; update: string; update_source: string;
+}
+
+export interface AdmissionsReport {
+  period: { kind: string; start: string; end: string; previous_start: string; previous_end: string; timezone: string;
+            week_starts: string };
+  staff: { id: string; name: string }[];
+  coverage: { with_ghl_status: number; calls: number; comments_linked: number; staff_calls: number };
+  kpis: AdmissionsCallKpis;
+  previous_kpis: AdmissionsCallKpis;
+  outcomes: { direction: string; outcome: string; label: string; count: number; pct: number | null; previous: number;
+              sources: Record<string, number> }[];
+  daily: { date: string; outbound_ai: number; outbound_staff: number; inbound: number; failed: number }[];
+  by_staff: { name: string; outbound: number; inbound: number; connected: number; lvm: number; mbf: number;
+              vm_not_setup: number; voicemail: number; no_answer: number; busy: number; failed: number;
+              connect_rate: number | null; with_comment: number }[];
+  failed: { count: number; recovered: number; recovery_rate: number | null; by_reason: { reason: string; count: number }[];
+            rows: { time: string; date: string; lead_name: string; contact_id: string | null; who: string; reason: string;
+                    comment: string | null; later_attempts: number; last_attempt: string | null;
+                    latest_outcome: string | null; recovered: boolean }[] };
+  dispositions: { disposition: string; label: string; count: number; previous: number }[];
+  calls: AdmissionsCallRow[];
+  outcome_labels: Record<string, string>;
+  disposition_labels: Record<string, string>;
+  appointments: { kpis: AdmissionsApptKpis; previous_kpis: AdmissionsApptKpis; rows: AdmissionsApptRow[];
+                  updates_not_loaded: number; calendars: { id: string; name: string }[]; scope: string } | null;
+  appointment_error: string | null;
+}
+
+function admissionsParams(q: AdmissionsQuery): Record<string, string> {
+  const p: Record<string, string> = {};
+  Object.entries(q).forEach(([k, v]) => { if (v) p[k] = String(v); });
+  return p;
+}
+
+export async function fetchAdmissionsReport(q: AdmissionsQuery): Promise<AdmissionsReport> {
+  return get<AdmissionsReport>("/dashboard/admissions-report", admissionsParams(q));
+}
+
+/** Same-origin link for a CSV download (the session cookie goes with it). */
+export function admissionsCsvUrl(kind: "calls" | "appointments", q: AdmissionsQuery): string {
+  return `/dashboard/admissions-report/${kind}.csv?${new URLSearchParams(admissionsParams(q)).toString()}`;
+}

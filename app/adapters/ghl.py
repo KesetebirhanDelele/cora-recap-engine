@@ -280,6 +280,37 @@ class GHLClient:
         result = self._request("GET", f"/contacts/{contact_id}/appointments")
         return result.get("events", [])
 
+    def list_calendars(self) -> list[dict]:
+        """Every calendar in the location (spec/59; read verified 2026-12-16). Read-only; raises on API errors."""
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_calendars")
+        return self._request("GET", "/calendars/", params={"locationId": self.settings.ghl_location_id}).get("calendars", [])
+
+    def list_calendar_events(self, calendar_id: str, start_ms: int, end_ms: int) -> list[dict]:
+        """Appointments on one calendar whose start falls in [start_ms, end_ms] (epoch ms). spec/59; verified 2026-12-16:
+        each has id, contactId, title, startTime/endTime (with offset), dateAdded (UTC), appointmentStatus,
+        assignedUserId, deleted. Read-only; raises on API errors."""
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_calendar_events")
+        result = self._request("GET", "/calendars/events", params={
+            "locationId": self.settings.ghl_location_id, "calendarId": calendar_id,
+            "startTime": int(start_ms), "endTime": int(end_ms)})
+        return result.get("events", [])
+
+    def list_appointment_notes(self, appointment_id: str) -> list[dict]:
+        """Notes on one appointment (spec/59; read verified 2026-12-16). Read-only; raises on API errors."""
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_appointment_notes")
+        result = self._request("GET", f"/calendars/appointments/{appointment_id}/notes", params={"limit": 20, "offset": 0})
+        return result.get("notes", [])
+
+    def list_contact_notes(self, contact_id: str) -> list[dict]:
+        """Notes on one contact: id, body (HTML), userId, dateAdded. Staff call comments are mirrored here (spec/59; read
+        verified 2026-12-16). Read-only; raises on API errors."""
+        self.settings.validate_for_ghl_reads()
+        logger.info("GHL list_contact_notes")
+        return self._request("GET", f"/contacts/{contact_id}/notes").get("notes", [])
+
     def list_contact_tasks(self, contact_id: str) -> list[dict]:
         """
         Every task on one contact (spec/57 C7; read verified 2026-12-03): id, title, assignedTo, dueDate, completed.

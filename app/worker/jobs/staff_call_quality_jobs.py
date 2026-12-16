@@ -164,6 +164,17 @@ def _run_scan_cycle(session: Session, settings: Any) -> None:
                 session.rollback()
                 skipped += 1
 
+        # spec/59: GHL's call status / AI marker and the staff comment written after each call. The comment bumps the
+        # conversation, so it is seen again on a later cycle and linked then if it came after the call was stored.
+        try:
+            from app.services.admissions_report import apply_conversation
+
+            apply_conversation(session, conv_id, messages)
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("staff_call_quality_scan: call outcome fields not stored for conv=%s: %s", conv_id, exc)
+
     logger.info("staff_call_quality_scan: cycle done | processed=%d skipped=%d", processed, skipped)
 
 
@@ -287,6 +298,8 @@ def _process_call_message(
         duration_seconds=duration,
         direction=message.get("direction"),
         call_connected=call_connected,
+        ghl_call_status=(str(status)[:20] if status else None),     # spec/59
+        ghl_sub_type=((message.get("subType") or "")[:20] or None),
     )
 
     if not call_connected:

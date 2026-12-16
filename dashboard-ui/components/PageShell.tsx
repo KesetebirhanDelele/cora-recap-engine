@@ -24,6 +24,7 @@ export default function PageShell({ title, subtitle, topbarRight, children, full
     >
       {/* Topbar */}
       <div
+        className="no-print"
         style={{
           position: "sticky",
           top: 0,

@@ -62,6 +62,15 @@ class StaffCallQuality(Base):
     # app.core.human_answer_judge.reached_conditions() to ask "did staff really reach this contact".
     answered_by_human: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
+    # spec/59: GHL's own call status (completed / busy / no-answer / failed / canceled / voicemail) and sub type
+    # ("VOICE_AI" = the GHL AI voice agent placed or took the call).
+    ghl_call_status: Mapped[Optional[str]] = mapped_column(String(20))
+    ghl_sub_type: Mapped[Optional[str]] = mapped_column(String(20))
+    # spec/59: the comment the staff member wrote in the GHL conversation right after this call ("LVM.", "MBF.",
+    # "Connected call..."), linked by app.core.admissions_report.link_comments. Several comments are joined.
+    staff_note: Mapped[Optional[str]] = mapped_column(Text)
+    staff_note_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    staff_note_user_id: Mapped[Optional[str]] = mapped_column(String(255))
     # ── Routing: sales (lead) vs support (student) vs other ───────────────────
     # conversation_type: "sales" | "support" | "other" | "unknown"
     conversation_type: Mapped[Optional[str]] = mapped_column(String(20))
