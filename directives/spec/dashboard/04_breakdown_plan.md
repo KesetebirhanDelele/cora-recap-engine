@@ -34,7 +34,7 @@ Each phase is independently deployable and testable. Later phases depend on earl
 
 #### 1D — Auth middleware
 - Reuse `require_dashboard_auth()` from `app/api/deps.py` for all operator action routes
-- Read-only routes (`/health`, `/metrics`, `/events`, `/lead/*/trace`) optionally auth-gated by `DASHBOARD_READ_AUTH_REQUIRED` setting (default: false for dev, true for prod)
+- Superseded by spec/58: every route needs a signed-in person (emailed link) or the master key; viewers get a read-only allow-list
 - Unit tests: unauthenticated POST returns 401
 
 ---

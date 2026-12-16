@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+// spec/58: server-rendered pages forward the visitor's own session key to the dashboard API.
+import "@/lib/serverAuth";
 
 export const metadata: Metadata = {
   title: "Cora Dashboard",

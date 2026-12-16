@@ -1,4 +1,4 @@
-import { fetchHealth, fetchCardMetrics, fetchWrongDates, fetchDeliveryHealth, fetchOptouts } from "@/lib/api";
+import { fetchHealth, fetchCardMetrics, fetchWrongDates, fetchDeliveryHealth, fetchOptouts, fetchMe, type Me } from "@/lib/api";
 import SystemStatusBar from "@/components/SystemStatusBar";
 import { type NavCategory } from "@/components/NavigationCard";
 import DashboardSections, { type ResolvedNavGroup } from "@/components/DashboardSections";
@@ -106,6 +106,10 @@ function resolveGroups(
 }
 
 export default async function HomePage() {
+  // spec/58: viewers see only the Analytics group and none of the operations counts.
+  let me: Me | null = null;
+  try { me = await fetchMe(); } catch { /* proxy already sent signed-out visitors to /login */ }
+  const isOperator = me?.role === "operator";
   let health: HealthResponse | null = null;
   let healthError: string | null = null;
   let cardMetrics: CardMetricsResponse | null = null;
@@ -114,17 +118,17 @@ export default async function HomePage() {
   let deliverySummary: string | null = null;
   let deliveryBad = 0;
   let optoutReview = 0;
-  try {
+  if (isOperator) try {
     optoutReview = (await fetchOptouts()).counts.review ?? 0;
   } catch { /* tile still renders without a badge */ }
-  try {
+  if (isOperator) try {
     const dh = await fetchDeliveryHealth();
     deliveryBad = dh.channels.filter((c) => c.level === "red").length;
     deliverySummary = dh.channels
       .map((c) => `${c.label} ${c.rate === null ? "—" : Math.round(c.rate * 100) + "%"}`)
       .join(" · ") + " delivered (24h)" + (deliveryBad ? ` · ${deliveryBad} channel(s) RED` : "");
   } catch { /* tile still renders without a summary */ }
-  try {
+  if (isOperator) try {
     const wd = await fetchWrongDates("open");
     wrongDateOpen = wd.open_count;
     wrongDateClosed24h = wd.stats.closed_24h;
@@ -181,6 +185,14 @@ export default async function HomePage() {
             Monitoring &amp; operator console · Cora Voice AI
           </p>
         </div>
+        {me && (
+          <div style={{ fontSize: "0.85rem", color: "#475569", textAlign: "right" }}>
+            Signed in as <strong style={{ color: "#0f172a" }}>{me.name}</strong>
+            {me.role === "viewer" ? " (read-only)" : ""}
+            {" · "}
+            <a href="/auth/logout" style={{ color: "#2563eb" }}>Sign out</a>
+          </div>
+        )}
 
       </header>
 
@@ -190,7 +202,10 @@ export default async function HomePage() {
       </div>
 
       {/* ── Navigation (stacked sections: Analytics / Operations / System) ──── */}
-      <DashboardSections groups={resolveGroups(health, cardMetrics, wrongDateOpen, wrongDateClosed24h, deliverySummary, deliveryBad, optoutReview)} />
+      <DashboardSections
+        groups={resolveGroups(health, cardMetrics, wrongDateOpen, wrongDateClosed24h, deliverySummary, deliveryBad, optoutReview)
+          .filter((g) => isOperator || g.category === "analytics")}
+      />
     </div>
   );
 }

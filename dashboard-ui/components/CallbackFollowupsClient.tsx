@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { decideCallbackFollowup, fetchCallbackFollowups } from "@/lib/api";
+import { useIsOperator } from "@/lib/useMe";
 import type { CallbackFollowupLead, CallbackFollowupResponse } from "@/types";
 
 function timeAgo(iso: string | null): string {
@@ -50,6 +51,7 @@ function StatusBadge({ lead }: { lead: CallbackFollowupLead }) {
 }
 
 export default function CallbackFollowupsClient() {
+  const isOperator = useIsOperator();
   const [data, setData] = useState<CallbackFollowupResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -125,7 +127,10 @@ export default function CallbackFollowupsClient() {
                   <td><StatusBadge lead={l} /></td>
                   <td style={{ fontSize: "0.75rem", color: l.contacted_at ? "#16a34a" : "#94a3b8" }}>{l.contacted_at ? `${l.contacted_via ? l.contacted_via + " · " : ""}${timeAgo(l.contacted_at)}` : "not yet"}</td>
                   <td style={{ whiteSpace: "nowrap" as const }}>
-                    {l.approval_status === "pending" && (
+                    {l.approval_status === "pending" && !isOperator && (
+                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Waiting for approval</span>
+                    )}
+                    {l.approval_status === "pending" && isOperator && (
                       <>
                         <button disabled={busy === l.id} onClick={() => decide(l, "approve")}
                           style={{ background: "#16a34a", color: "#fff", border: "none", borderRadius: 6, padding: "4px 10px", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", marginRight: 6 }}>Approve</button>

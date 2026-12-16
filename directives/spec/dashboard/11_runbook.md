@@ -26,7 +26,6 @@ SECRET_KEY=your-dev-secret
 DATABASE_URL=postgresql+psycopg2://postgres:...@localhost:5433/cora
 REDIS_URL=redis://localhost:6379/0
 APP_ENV=development
-DASHBOARD_READ_AUTH_REQUIRED=false
 ALLOW_ORIGINS=http://localhost:3000
 DASHBOARD_API_URL=http://localhost:8001
 FRONTEND_URL=http://localhost:3000

@@ -112,11 +112,10 @@ Open inbound TCP in Hetzner Cloud Console → Firewalls:
 Required `.env` additions for Dashboard v2:
 ```
 SECRET_KEY=your-dev-secret
-DASHBOARD_READ_AUTH_REQUIRED=false
 ALLOW_ORIGINS=http://localhost:3000
 # Frontend: dashboard-ui/.env.local
 NEXT_PUBLIC_API_URL=http://localhost:8001
-NEXT_PUBLIC_DASHBOARD_TOKEN=your-dev-secret
+# Sign in at http://localhost:3000/login with an emailed link (spec/58; needs SMTP). Scripts: Authorization: Bearer <SECRET_KEY>
 ```
 
 ## Monitoring dashboard

@@ -122,7 +122,7 @@ services:
     build: .
     command: uvicorn app.api.dashboard_main:app --host 0.0.0.0 --port 8001 --workers 2
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"  # spec/58: reached through Caddy (HTTPS) only
     env_file:
       - .env
     environment:
@@ -151,7 +151,7 @@ services:
         DASHBOARD_API_URL: ${DASHBOARD_API_URL:-http://dashboard-api:8001}
         WS_URL: ${WS_URL:-ws://localhost:8001}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"  # spec/58: reached through Caddy (HTTPS) only
     depends_on:
       - dashboard-api
     restart: unless-stopped
@@ -303,6 +303,8 @@ services:
       - caddy_config:/config
     depends_on:
       - api
+      - dashboard-api
+      - frontend
     restart: unless-stopped
 
   # ── Adminer (DB browser + SQL runner, port 8080) ─────────────────────────────

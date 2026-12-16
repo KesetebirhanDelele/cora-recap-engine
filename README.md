@@ -768,7 +768,7 @@ The v2 dashboard is a production-grade monitoring and analytics console. It repl
 - **Backend API** — FastAPI on port 8001 (`app/api/dashboard_main.py`), separate from the main pipeline API on port 8000
 - **Frontend** — Next.js 14 app on port 3000 (`dashboard-ui/`)
 - **Event delivery** — Redis Pub/Sub channel `dashboard:events` bridged to a WebSocket; cursor-based polling fallback via `GET /dashboard/events`
-- **Auth** — read endpoints optionally gated by `DASHBOARD_READ_AUTH_REQUIRED`; all write/action endpoints require `Authorization: Bearer {SECRET_KEY}`
+- **Auth** — Sign-in by emailed link (spec/58): every page and every `/dashboard/*` request needs a signed-in person (or the master `SECRET_KEY` for scripts). Operators add allowed emails in Settings > Dashboard access (or `python -m execution.dashboard_users add --email ... --name ... --role ...` on the server); viewers get the read-only Analytics allow-list, operators everything; see `directives/spec/58_dashboard_personal_logins.md`
 
 ### Starting the dashboard
 
@@ -787,7 +787,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 in your browser.
+Open http://localhost:3000 in your browser and sign in with an emailed link (spec/58). Locally: add yourself with `python -m execution.dashboard_users add --email <you> --name <name> --role operator`; with `SMTP_ENABLED=false` no email is sent, so for local work call the API with `Authorization: Bearer <SECRET_KEY>` instead.
 
 ### Dashboard pages
 
@@ -850,8 +850,6 @@ Open http://localhost:3000 in your browser.
 | Variable | Default | Description |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8001` | Dashboard API base URL (set in `dashboard-ui/.env.local`) |
-| `NEXT_PUBLIC_DASHBOARD_TOKEN` | — | Bearer token for write actions (dev only; prod uses `localStorage`) |
-| `DASHBOARD_READ_AUTH_REQUIRED` | `false` | Require auth token on read endpoints |
 | `ALLOW_ORIGINS` | `http://localhost:3000` | CORS origin for the Next.js frontend |
 | `ALERT_QUEUE_LAG_THRESHOLD_SECONDS` | `300` | Queue lag threshold for `queue_lag_exceeded` alert |
 | `ALERT_ERROR_RATE_THRESHOLD` | `0.2` | Error rate threshold for `error_rate_spike` alert |

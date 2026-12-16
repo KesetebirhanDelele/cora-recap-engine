@@ -82,7 +82,6 @@ CORS restricted to localhost frontend. No nginx or load balancer in this phase.
 ```env
 # Dashboard API
 DASHBOARD_API_URL=http://localhost:8001
-DASHBOARD_READ_AUTH_REQUIRED=false
 ALLOW_ORIGINS=http://localhost:3000
 
 # Frontend

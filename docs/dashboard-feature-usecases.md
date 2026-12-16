@@ -519,7 +519,7 @@ The **Shadow** vs **Live** pill is critical context. All dashboards and reports 
 
 ## API Endpoints Reference (Dashboard API v2, port 8001)
 
-All read endpoints are optionally auth-gated by `DASHBOARD_READ_AUTH_REQUIRED`. All write/action endpoints require `Authorization: Bearer {SECRET_KEY}`.
+Sign-in by emailed link (spec/58): every page and every `/dashboard/*` request needs a signed-in person (or the master `SECRET_KEY` for scripts). Operators manage the allowed emails in Settings > Dashboard access; viewers get the read-only Analytics allow-list, operators everything.
 
 | Method | Path | Used by |
 |---|---|---|

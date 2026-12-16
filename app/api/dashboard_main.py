@@ -71,6 +71,11 @@ def create_app() -> FastAPI:
     from app.api.routes.dashboard_v2 import router as dashboard_router
     app.include_router(dashboard_router)
 
+    # Sign-in links and the allowed-people list (spec/58)
+    from app.api.routes.dashboard_auth import access_router, public_router
+    app.include_router(public_router)
+    app.include_router(access_router)
+
     @app.get("/health")
     def root_health() -> dict:
         """Service liveness probe."""

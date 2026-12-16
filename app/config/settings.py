@@ -376,7 +376,6 @@ class Settings(BaseSettings):
     alert_webhook_url: Optional[str] = None
 
     # ── Dashboard v2 ──────────────────────────────────────────────────────────
-    dashboard_read_auth_required: bool = False
     dashboard_api_url: str = "http://localhost:8001"
     frontend_url: str = "http://localhost:3000"
     ws_url: str = "ws://localhost:8001/ws"

@@ -27,6 +27,7 @@ from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.call_event import CallEvent
 from app.models.classification import ClassificationResult
+from app.models.dashboard_user import DashboardLoginToken, DashboardUser  # noqa: F401  (spec/58)
 from app.models.exception import ExceptionRecord
 from app.models.ghl_conversation_log_event import GhlConversationLogEvent
 from app.models.ghl_internal_comment_log_event import GhlInternalCommentLogEvent

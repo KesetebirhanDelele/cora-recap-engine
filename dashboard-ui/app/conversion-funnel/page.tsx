@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchRecentCalls, saveSalesOutcome } from "@/lib/api";
+import { useIsOperator } from "@/lib/useMe";
 import type { RecentCallRow, SalesOutcomeRequest } from "@/types";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -312,9 +313,10 @@ interface CallRowProps {
   activeForm: "outcome" | "transcript" | null;
   onToggleForm: (type: "outcome" | "transcript") => void;
   onOutcomeSaved: (contactId: string, outcome: string, isTerminal: boolean) => void;
+  canAct: boolean;
 }
 
-function SalesCallRow({ call, index, activeForm, onToggleForm, onOutcomeSaved }: CallRowProps) {
+function SalesCallRow({ call, index, activeForm, onToggleForm, onOutcomeSaved, canAct }: CallRowProps) {
   const pc = PRIORITY_CONFIG[call.sales_priority];
   const isHighlighted = call.sales_priority === "urgent" && (call.last_call_minutes_ago ?? 0) > 15;
   const rowBg = isHighlighted ? "#fff1f2" : index % 2 === 0 ? "#fff" : "#fafafa";
@@ -422,7 +424,7 @@ function SalesCallRow({ call, index, activeForm, onToggleForm, onOutcomeSaved }:
 
         {/* Action */}
         <td style={{ ...CELL, whiteSpace: "nowrap" }}>
-          <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
+          {canAct && <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
             <button
               onClick={() => onToggleForm("outcome")}
               style={BTN("primary")}
@@ -435,7 +437,7 @@ function SalesCallRow({ call, index, activeForm, onToggleForm, onOutcomeSaved }:
             >
               Mark Done
             </button>
-          </div>
+          </div>}
           <div style={{ fontSize: "0.68rem", color: "#94a3b8", marginTop: 3 }}>
             {call.recommended_action}
           </div>
@@ -473,6 +475,7 @@ function SalesCallRow({ call, index, activeForm, onToggleForm, onOutcomeSaved }:
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SalesQueuePage() {
+  const isOperator = useIsOperator();
   const defaults = defaultDates();
   const [fromDate, setFromDate] = useState(defaults.from);
   const [toDate, setToDate] = useState(defaults.to);
@@ -683,6 +686,7 @@ export default function SalesQueuePage() {
                           }
                           onToggleForm={(type) => toggleForm(call.contact_id, type)}
                           onOutcomeSaved={handleOutcomeSaved}
+                          canAct={isOperator}
                         />
                       ))
                     )}
@@ -723,6 +727,7 @@ export default function SalesQueuePage() {
                             }
                             onToggleForm={(type) => toggleForm(call.contact_id, type)}
                             onOutcomeSaved={handleOutcomeSaved}
+                            canAct={isOperator}
                           />
                         ))}
                       </tbody>

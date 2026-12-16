@@ -2,25 +2,22 @@
 
 ## Authentication
 
-### Read-only routes
-Controlled by `DASHBOARD_READ_AUTH_REQUIRED` (default: `false` in development, `true` in production).
-When `true`: Bearer token required on `GET /dashboard/*` routes.
-When `false`: read routes are unauthenticated. Only appropriate for local development behind a firewall.
-
-### Operator action routes
-`POST /dashboard/actions/*` always require a valid Bearer token regardless of `DASHBOARD_READ_AUTH_REQUIRED`.
-Token validation uses `require_dashboard_auth()` from `app/api/deps.py`.
-The secret is `SECRET_KEY` from settings (same as existing dashboard).
+### Every route (spec/58, supersedes the earlier optional read gate)
+Every page and every `/dashboard/*` request needs a signed-in person or the master `SECRET_KEY` (operator "admin",
+scripts only, `Authorization: Bearer`). People sign in with a one-time link emailed to an address on the allowed list
+(`dashboard_users`), managed by operators in Settings > Dashboard access or with
+`python -m execution.dashboard_users add|list|remove` on the server. The link works once within 15 minutes and only after
+pressing Continue; it becomes a 30-day session in the HttpOnly `cora_session` cookie. Only SHA-256 hashes of links and
+sessions are stored. Roles: `operator` (everything) and `viewer` (GET on the Analytics allow-list in
+`app/api/access.py`; every POST, the websocket, the access list and any other GET answer 403). Removing a person ends
+their sessions at once. See `directives/spec/58_dashboard_personal_logins.md`.
 
 ### Operator identity
-The `X-Operator-Id` request header carries the operator's human-readable identifier (email or username).
-This value is written to `audit_log.operator_id` for all operator actions.
-If absent: `operator_id` defaults to `"unknown"` but the action is still permitted (auth token is the gate).
-Frontend must always send `X-Operator-Id` for all POST requests.
+The operator id written to `audit_log.operator_id` is the signed-in person's name. `X-Operator-Id` is honoured only for
+the master key (default `admin`).
 
 ### WebSocket
-WebSocket connections to `ws://localhost:8001/ws` are not auth-gated.
-No reverse proxy is used in this phase. Direct connection from the browser to the dashboard API.
+`/dashboard/ws/events` needs an operator session (cookie). In production Caddy serves it on the dashboard HTTPS address.
 
 ---
 
@@ -78,7 +75,6 @@ New variables introduced by this system:
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `DASHBOARD_READ_AUTH_REQUIRED` | No | `false` | Require auth on GET routes |
 | `ALERT_EMAIL_FROM` | Yes (prod) | — | From address for alert emails |
 | `ALERT_EMAIL_TO` | Yes (prod) | — | Comma-separated recipient list |
 | `SMTP_HOST` | Yes | `smtp.gmail.com` | Gmail SMTP server |

@@ -8,7 +8,7 @@ All endpoints return `Content-Type: application/json`. All timestamps are ISO 86
 
 Returns current system health snapshot.
 
-**Auth**: Optional (controlled by `DASHBOARD_READ_AUTH_REQUIRED`)
+**Auth**: Required on every route (spec/58: signed-in session from an emailed link, or the master key; viewers read-only allow-list). Sign-in routes `/dashboard/auth/request-link`, `/redeem`, `/logout` are public; `/dashboard/access/users*` is operator-only
 
 **Response 200**
 ```json

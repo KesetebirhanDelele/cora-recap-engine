@@ -1,3 +1,11 @@
 204-168-245-238.sslip.io {
 	reverse_proxy api:8000
 }
+
+# Dashboard (spec/58): HTTPS with a free certificate, personal logins. The live-activity
+# websocket goes straight to the dashboard API; every other path to the Next.js frontend.
+dashboard.204-168-245-238.sslip.io {
+	@ws path /dashboard/ws/*
+	reverse_proxy @ws dashboard-api:8001
+	reverse_proxy frontend:3000
+}

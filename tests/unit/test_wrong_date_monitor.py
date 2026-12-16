@@ -317,12 +317,14 @@ def test_dismiss_closes_incident_without_sending(session, settings):
 def client(session, settings):
     from fastapi.testclient import TestClient
 
+    from app.api.access import Principal
     from app.api.dashboard_main import app
-    from app.api.deps import require_dashboard_auth
+    from app.api.deps import require_dashboard_access, require_dashboard_auth
     from app.db import get_db
 
     app.dependency_overrides[get_db] = lambda: session
     app.dependency_overrides[require_dashboard_auth] = lambda: {"operator_id": "kes"}
+    app.dependency_overrides[require_dashboard_access] = lambda: Principal("kes", "operator")
     with patch("app.config.get_settings", return_value=settings):
         yield TestClient(app)
     app.dependency_overrides.clear()

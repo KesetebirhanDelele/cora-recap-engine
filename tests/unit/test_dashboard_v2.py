@@ -74,8 +74,12 @@ def client(engine):
 
     app.dependency_overrides[get_db] = _override_session
 
-    with TestClient(app) as c:
+    # spec/58: every /dashboard request needs a key; the module client signs in with the master key.
+    with TestClient(app, headers={"Authorization": "Bearer test-secret"}) as c:
         yield c
+
+
+_NO_KEY = {"Authorization": ""}
 
 
 def _auth_headers():
@@ -108,11 +112,9 @@ class TestHealthEndpoint:
         assert data["error_rate"] is None
         assert data["shadow_mode_enabled"] is True
 
-    def test_no_auth_required_by_default(self, client):
-        with patch("app.services.dashboard_metrics.get_health") as mock:
-            mock.return_value = {"queue_lag_seconds": 0}
-            resp = client.get("/dashboard/health")
-        assert resp.status_code == 200
+    def test_key_required(self, client):
+        resp = client.get("/dashboard/health", headers=_NO_KEY)
+        assert resp.status_code == 401
 
 
 # ── Metrics endpoint ───────────────────────────────────────────────────────────
@@ -223,24 +225,24 @@ class TestAlertsEndpoint:
 
 class TestActionAuth:
     def test_retry_requires_auth(self, client):
-        resp = client.post("/dashboard/actions/retry", json={"exception_id": "x", "delay_minutes": 0})
-        assert resp.status_code == 403
+        resp = client.post("/dashboard/actions/retry", json={"exception_id": "x", "delay_minutes": 0}, headers=_NO_KEY)
+        assert resp.status_code == 401
 
     def test_cancel_requires_auth(self, client):
-        resp = client.post("/dashboard/actions/cancel", json={"contact_id": "x", "reason": "test"})
-        assert resp.status_code == 403
+        resp = client.post("/dashboard/actions/cancel", json={"contact_id": "x", "reason": "test"}, headers=_NO_KEY)
+        assert resp.status_code == 401
 
     def test_finalize_requires_auth(self, client):
-        resp = client.post("/dashboard/actions/finalize", json={"contact_id": "x", "reason": "test"})
-        assert resp.status_code == 403
+        resp = client.post("/dashboard/actions/finalize", json={"contact_id": "x", "reason": "test"}, headers=_NO_KEY)
+        assert resp.status_code == 401
 
     def test_resolve_requires_auth(self, client):
-        resp = client.post("/dashboard/actions/resolve", json={"exception_id": "x"})
-        assert resp.status_code == 403
+        resp = client.post("/dashboard/actions/resolve", json={"exception_id": "x"}, headers=_NO_KEY)
+        assert resp.status_code == 401
 
     def test_ignore_requires_auth(self, client):
-        resp = client.post("/dashboard/actions/ignore", json={"exception_id": "x"})
-        assert resp.status_code == 403
+        resp = client.post("/dashboard/actions/ignore", json={"exception_id": "x"}, headers=_NO_KEY)
+        assert resp.status_code == 401
 
 
 # ── Retry action ───────────────────────────────────────────────────────────────

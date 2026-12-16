@@ -4,8 +4,9 @@
  * All data fetching goes through this module — no direct fetch() in component files.
  * Base URL is configured via NEXT_PUBLIC_API_URL (default: http://localhost:8001).
  *
- * Auth token for write endpoints is supplied via the X-Dashboard-Token header.
- * Set NEXT_PUBLIC_DASHBOARD_TOKEN in .env.local for local development.
+ * Auth (spec/58): in the browser the signed-in person's key travels in the HttpOnly `cora_session` cookie, which
+ * same-origin requests carry automatically. On the server (server-rendered pages) the visitor's cookie is forwarded
+ * by the provider registered in lib/serverAuth.ts. A 401 in the browser sends the person to /login.
  */
 
 import type {
@@ -56,12 +57,23 @@ const API_URL =
 
 // ── Request helpers ───────────────────────────────────────────────────────────
 
-function authHeaders(): HeadersInit {
-  const token =
-    typeof window !== "undefined"
-      ? localStorage.getItem("dashboard_token")
-      : process.env.NEXT_PUBLIC_DASHBOARD_TOKEN ?? "";
-  return token ? { Authorization: `Bearer ${token}` } : {};
+// Server-rendered pages: lib/serverAuth.ts registers a provider that forwards the visitor's own session cookie.
+type HeaderProvider = () => Promise<Record<string, string>>;
+let serverHeaders: HeaderProvider | null = null;
+export function registerServerHeaders(fn: HeaderProvider): void {
+  serverHeaders = fn;
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  if (typeof window === "undefined") return serverHeaders ? await serverHeaders() : {};
+  // Browser: the HttpOnly cookie is sent automatically on same-origin requests.
+  return {};
+}
+
+function onUnauthorized(status: number): void {
+  if (status === 401 && typeof window !== "undefined" && window.location.pathname !== "/login") {
+    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+  }
 }
 
 async function get<T>(path: string, params?: Record<string, string>): Promise<T> {
@@ -71,8 +83,11 @@ async function get<T>(path: string, params?: Record<string, string>): Promise<T>
       if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, v);
     });
   }
-  const res = await fetch(url.toString(), { cache: "no-store" });
-  if (!res.ok) throw new ApiError(res.status, await res.text());
+  const res = await fetch(url.toString(), { cache: "no-store", headers: await authHeaders(), credentials: "same-origin" });
+  if (!res.ok) {
+    onUnauthorized(res.status);
+    throw new ApiError(res.status, await res.text());
+  }
   return res.json() as Promise<T>;
 }
 
@@ -80,10 +95,14 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   const url = new URL(path, API_URL);
   const res = await fetch(url.toString(), {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    credentials: "same-origin",
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new ApiError(res.status, await res.text());
+  if (!res.ok) {
+    onUnauthorized(res.status);
+    throw new ApiError(res.status, await res.text());
+  }
   return res.json() as Promise<T>;
 }
 
@@ -400,6 +419,62 @@ export async function fetchExplorerQueue(limit?: number): Promise<ExplorerQueueR
   const params: Record<string, string> = {};
   if (limit) params.limit = String(limit);
   return get<ExplorerQueueResponse>("/dashboard/explorer-queue", params);
+}
+
+export interface Me {
+  name: string;
+  role: "viewer" | "operator";
+  email: string | null; // null for the master key (scripts)
+}
+
+export async function fetchMe(): Promise<Me> {
+  return get<Me>("/dashboard/auth/me");
+}
+
+// ── Dashboard access: the allowed-people list (spec/58, operators only) ──────
+
+export interface DashboardPerson {
+  id: string;
+  email: string;
+  name: string;
+  role: "viewer" | "operator";
+  active: boolean;
+  created_at: string | null;
+  created_by: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+  removed_at: string | null;
+  removed_by: string | null;
+  last_seen_at: string | null;
+}
+
+export async function fetchDashboardPeople(): Promise<{ users: DashboardPerson[] }> {
+  return get<{ users: DashboardPerson[] }>("/dashboard/access/users");
+}
+
+export async function addDashboardPerson(email: string, name: string, role: string): Promise<{ user: DashboardPerson }> {
+  return post<{ user: DashboardPerson }>("/dashboard/access/users", { email, name, role });
+}
+
+export async function setDashboardPersonRole(id: string, role: string): Promise<{ user: DashboardPerson }> {
+  return post<{ user: DashboardPerson }>(`/dashboard/access/users/${encodeURIComponent(id)}/role`, { role });
+}
+
+export async function removeDashboardPerson(id: string): Promise<{ user: DashboardPerson }> {
+  return post<{ user: DashboardPerson }>(`/dashboard/access/users/${encodeURIComponent(id)}/remove`, {});
+}
+
+/** The API's error message (FastAPI {"detail": {"error": {"message"}}}) or a fallback. */
+export function apiErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    try {
+      const m = JSON.parse(err.message)?.detail?.error?.message;
+      if (typeof m === "string" && m) return m;
+    } catch {
+      // not JSON
+    }
+  }
+  return fallback;
 }
 
 export async function fetchCallbackFollowups(limit?: number): Promise<CallbackFollowupResponse> {

@@ -3,7 +3,7 @@ Dashboard v2 API routes — all endpoints for the production dashboard.
 
 Serves on port 8001 (separate process from main API on port 8000).
 Auth: Bearer token via require_dashboard_auth() for write endpoints.
-Read endpoints: optional auth controlled by DASHBOARD_READ_AUTH_REQUIRED.
+Auth (spec/58): every route needs a signed-in person (email link) or the master key; viewers get the read-only allow-list in app/api/access.py.
 
 Route groups:
   GET  /dashboard/health                  — system health tiles
@@ -31,33 +31,19 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, WebSocket, W
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import DashboardAuth, require_dashboard_auth
+from app.api.deps import DashboardAuth, require_dashboard_access, require_dashboard_auth
 from app.db import get_db
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/dashboard", tags=["dashboard-v2"])
+# spec/58: every /dashboard request needs a personal or master key; viewers get the read-only allow-list only.
+router = APIRouter(prefix="/dashboard", tags=["dashboard-v2"], dependencies=[Depends(require_dashboard_access)])
 
 
-# ── Optional auth dependency ──────────────────────────────────────────────────
-
-def _optional_auth(require: bool = False):
-    """Return a dependency that enforces auth only when DASHBOARD_READ_AUTH_REQUIRED=true."""
-    from app.config import get_settings
-
-    def _dep(
-        authorization: Annotated[str | None, Depends(lambda: None)] = None,
-    ) -> dict | None:
-        settings = get_settings()
-        if settings.dashboard_read_auth_required:
-            # Delegate to full auth
-            from fastapi import Header
-            # We can't easily inject the Header here without full DI — instead
-            # we just mark auth as optional (caller passes token or not)
-            pass
-        return None
-
-    return _dep
+@router.get("/auth/me")
+def auth_me(principal=Depends(require_dashboard_access)) -> dict:
+    """Who is signed in (the frontend uses it to show the right tiles and buttons)."""
+    return {"name": principal.name, "role": principal.role, "email": principal.email}
 
 
 # ── Read endpoints ─────────────────────────────────────────────────────────────
@@ -1713,7 +1699,7 @@ def save_settings_config(
 ) -> dict[str, Any]:
     """
     UPSERT app_config entries and write an audit_log entry per key.
-    Requires Bearer token auth. operator_id in body is recorded in audit_log.
+    Operators only. audit_log records the signed-in person's name (the body operator_id only for the master key).
     """
     import uuid
     from sqlalchemy import text
@@ -1754,7 +1740,8 @@ def save_settings_config(
             )
 
     now = datetime.now(tz=timezone.utc)
-    operator = body.operator_id.strip()
+    # spec/58: a signed-in person is recorded under their own name; the typed name counts only for the master key
+    operator = body.operator_id.strip() if auth.get("is_master") else auth["operator_id"]
 
     for key, value in body.values.items():
         session.execute(text("""
