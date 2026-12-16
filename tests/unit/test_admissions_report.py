@@ -413,3 +413,34 @@ def test_appointments_default_to_admissions_calendars_with_all_available():
     assert [a["calendar_id"] for a in ar.calendar_scope(appts, None)] == ["a", "b", "c"]
     assert len(ar.calendar_scope(appts, "all")) == 6
     assert [a["calendar_id"] for a in ar.calendar_scope(appts, "d")] == ["d"]
+
+
+def test_appointment_reads_are_cached_across_requests_minutes_apart():
+    from app.services import admissions_report as svc
+
+    class FakeGHL:
+        calls = 0
+
+        def list_calendars(self):
+            return [{"id": "a", "name": "Admissions - Schedule a Call"}]
+
+        def list_calendar_events(self, cid, s, e):
+            FakeGHL.calls += 1
+            return []
+
+        def list_appointment_notes(self, i):
+            return []
+
+        def list_contact_notes(self, i):
+            return []
+
+        def close(self):
+            pass
+
+    svc._event_cache.clear()
+    with patch.object(svc, "staff_directory", return_value=[]), patch.object(svc, "load_calls", return_value=[]), \
+         patch.object(svc, "load_later_calls", return_value=[]):
+        for minutes in (0, 3):
+            svc.build_report(SimpleNamespace(), SimpleNamespace(), date(2026, 12, 9), date(2026, 12, 15), "week",
+                             ar.CallFilters(), now=T0 + timedelta(minutes=minutes), ghl_client=FakeGHL())
+    assert FakeGHL.calls == 2   # 2 windows on the first request, none on the second

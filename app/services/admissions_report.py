@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 APPOINTMENT_CACHE_SECONDS = 300
 UPDATE_CACHE_SECONDS = 1800
 MAX_UPDATES_PER_REQUEST = 40  # advisor updates cost two GHL reads each; longer periods load the most recent 40
-EVENT_WINDOW_DAYS = 31  # calendar reads are split into windows of this size
+EVENT_WINDOW_DAYS = 190  # calendar reads are split into windows of this size (a 194-day read verified 2026-12-16)
 FUTURE_DAYS = 180  # appointments booked in the period may start up to this far after it
 
 _cache_lock = threading.Lock()
@@ -276,7 +276,9 @@ def build_report(session: Session, settings: Any, start: date, end: date, period
             from app.adapters.ghl import GHLClient
             ghl_client = GHLClient(settings=settings)
         try:
-            appts = fetch_appointments(ghl_client, plo, max(hi, now) + timedelta(days=FUTURE_DAYS), directory)
+            # Whole days, so the 5-minute cache is hit on repeat views (a key with the current time never matched).
+            far = (max(hi, now) + timedelta(days=FUTURE_DAYS + 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            appts = fetch_appointments(ghl_client, plo, far, directory)
             all_appts = appts
             appts = ar.calendar_scope(appts, calendar)
             cur_kpis = ar.appointment_kpis(appts, start, end, report["kpis"]["calls_placed"])
