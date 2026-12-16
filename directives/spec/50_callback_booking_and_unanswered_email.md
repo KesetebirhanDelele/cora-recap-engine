@@ -117,3 +117,43 @@ their words. Deliberate breaks (no context, no decline rule, old subject, words 
 Real model check 2026-12-14 (4 emails, with and without context): his email -> declines yes, summary "not interested in
 the Accelerator" (without context: "disagreement regarding the financial aspect"); "call me tomorrow at 2 pm" -> call;
 "paid but cannot log in" -> follow up, not a decline; "Not right now, maybe next year" -> decline (goes to review).
+
+## Addendum (2026-12-16): callback requests on GHL voice agent calls (Kes)
+
+**Problem.** Since Cold Lead calls moved to the GHL shared voice agent (spec/57), a lead who says "call me back" on the
+call gets nothing guaranteed: GHL's agent may promise a callback without booking one, the AI redial is cancelled by design,
+and spec/57's staff task only covers transfers, unconfirmed bookings and an unconnected request for a person. Found 12-16:
+Gbenga Oyefeso (12-11, "Please call me back") and Delicia Rayford (12-11, "Please call me") were not called, texted or
+emailed by anyone for 5 days (GHL conversations read 12-16). Kes: Cora must find any callback request in a GHL call after it
+ends and, when GHL did not handle it, handle it, with the requested date when one was given.
+
+**Scope.** GHL shared voice agent calls (`dialer = shared_voice_agent`), status `completed`, both campaigns. Synthflow calls
+keep their own path (section 12). Out of scope: changing what the GHL agent says (spec/57), retries after busy / no-answer.
+
+**Rules (`run_ghl_callback_check`, alert cycle, every `ghl_callback_check_minutes`, default 15).**
+1. Candidates: calls that ended at least 30 business minutes ago (`business_due`, Mon-Fri 9-5 Central) and started within
+   the last 72 hours (wider only for a manual history load), with no `callback_followups` row for (`call`, call id).
+2. Detection is deterministic, on the LEAD's words only (`app/core/callback_request.py`, no AI call): "call me back / later /
+   tomorrow / again", "please call me", "can you / someone call me", "give me a call", "have someone call me", "ring me back",
+   "call me when ...", or asking to talk to a person ("speak to a human / someone / a person / admissions"). Never a
+   request: "don't / do not / never call", "stop calling", "no need to call", "I'll / I will / let me call you (back)".
+3. Already handled (skip, counted): a booking confirmed on the call; a transfer was tried (spec/57 CHECK TRANSFER task
+   exists); the lead asked to stop or it was a wrong number (intent, or an opt-out since the call); a GHL appointment on the
+   contact created after the call started (not cancelled or deleted); any staff call, text or email to the lead after the
+   call (GHL conversation, `staff_reach_after`). An unreadable appointment list or conversation does NOT count as handled:
+   the request goes up rather than being lost.
+4. Time: day words (today / tonight / this morning|afternoon|evening -> today; tomorrow; a weekday, also "next <weekday>")
+   and a clock with AM/PM, or "in the morning|afternoon|evening" ("six PM", "5:30 pm", "at six. PM.") -> `resolve_day_clock`.
+   A clock without AM/PM is not guessed. Both parts -> `time_is_clear`; the lead's own words go into `timing_note`.
+5. Handling: `follow_up(source='call', source_id=<call id>)` with `callback_wanted=True`, team from the stored call analysis
+   (`assign_to`, default admissions), the GHL call summary, and what happened. Same ledger as section 12, so a call is never
+   handled twice. With `callback_followup_enabled` off (production on 12-16) the row waits on the dashboard as approval
+   'pending'; approving books the staff calendar at a clear free time or emails the staff member.
+
+**Acceptance.** Gbenga's 12-11 transcript -> request, no time; Abdallah-style "Tomorrow at six. PM. Central Time." -> tomorrow
+18:00; "Not interested. Don't call me anymore." -> not a request; "I'll call you back." -> not a request; a request followed by
+a staff call after the call -> skipped as staff_reached; an appointment added after the call -> skipped; a transfer attempt
+-> skipped; second run -> nothing new (ledger). History load for 12-11 (Kes): `lookback=7 days`, `notify_pending=False`.
+
+**Evals.** `tests/unit/test_callback_request.py` (detector and time extraction: positives, negatives, voicemail-like lines,
+fragmented GHL lines) and `tests/unit/test_ghl_callback_check.py` (selection, each skip reason, unreadable reads, ledger).

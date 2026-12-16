@@ -284,6 +284,14 @@ def evaluate_alerts(session: Session, settings: Any) -> None:
         session.rollback()
         logger.error("alerting: unanswered-email follow-up failed: %s", exc)
     try:
+        # spec/50 addendum 2026-12-16: a callback request on a GHL voice agent call that nobody handled
+        from app.services.callback_followup import run_ghl_callback_check
+        run_ghl_callback_check(session, settings, now)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.error("alerting: GHL callback check failed: %s", exc)
+    try:
         from app.services.transfer_alert import run_transfer_failure_check
         run_transfer_failure_check(session, settings, now)
         session.commit()

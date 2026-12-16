@@ -121,6 +121,19 @@ def test_each_campaign_gets_its_own_wording_with_the_same_facts():
         assert 0 < len(field) <= MAX_FIELD_CHARS
 
 
+def test_cold_script_handles_call_screeners_without_leaving_a_message():
+    """Kes 2026-12-16: a screener asking who is calling gets one sentence, the agent waits quietly, re-introduces itself
+    when the person comes on, and never leaves a message. Seen live 12-07..12-11: 16 calls where the agent said "I'll stay
+    on the line", checked in over the hold and looped on "Am I speaking with ...?"."""
+    script = build_content("Cold Lead", "S" * 239).script        # 239 = the live staff block on 2026-12-16
+    assert "Call screener" in script
+    assert "This is Colaberry's AI assistant, calling about their earlier interest" in script
+    assert "do not say you will stay on the line" in script and "do not check in" in script
+    assert "Never leave a message." in script
+    assert script.index("Call screener") < script.index("1. After the identity check")
+    assert len(script) <= MAX_FIELD_CHARS
+
+
 def test_a_campaign_without_wording_is_refused():
     with pytest.raises(ValueError):
         build_content("Inbound", STAFF)

@@ -27,7 +27,7 @@ TEMPLATE_VERSION = "c5-v3"   # v2 (2026-12-04): "free" removed except in the web
 
 PROMPT_FILE = Path(__file__).resolve().parents[2] / "docs" / "shared-voice-agent-new-lead-prompt.md"
 
-COLD_TEMPLATE_VERSION = "cold-v3"   # v2 (2026-12-04): "free" removed except in the web address; v3: the rule stated in the steps
+COLD_TEMPLATE_VERSION = "cold-v4"   # v2 (2026-12-04): "free" removed except in the web address; v3: the rule stated in the steps; v4 (2026-12-16): call screeners
 COLD_PROMPT_FILE = PROMPT_FILE.with_name("shared-voice-agent-cold-lead-prompt.md")
 
 SECTIONS = ("organization", "purpose", "script", "facts")

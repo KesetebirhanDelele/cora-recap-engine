@@ -874,3 +874,158 @@ def run_unanswered_email_check(session: Session, settings: Any, now: datetime | 
         if own_conv and conv is not None:
             conv.close()
     return stats
+
+
+# ── GHL voice agent calls: a callback request nobody handled (spec/50 addendum 2026-12-16) ─────────────────────────────────
+
+CALL_WAIT = timedelta(minutes=30)          # business minutes after the call before Cora steps in (GHL / staff go first)
+CALL_LOOKBACK = timedelta(hours=72)
+MAX_CALLS_PER_RUN = 20
+_STOP_CALL_INTENTS = ("do_not_call", "wrong_number")
+_DEAD_APPOINTMENT = ("cancelled", "canceled", "noshow", "invalid")
+
+
+def _central_naive(value: Any) -> datetime | None:
+    """GHL appointment times come without an offset, in Central time."""
+    try:
+        d = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=ZoneInfo(cf.DEFAULT_TZ))
+
+
+def appointment_after(appointments: list[dict], started: datetime) -> bool:
+    """A live appointment on the contact that was created at or after the call started."""
+    for a in appointments or []:
+        if a.get("deleted") or str(a.get("appointmentStatus") or "").lower() in _DEAD_APPOINTMENT:
+            continue
+        added = _central_naive(a.get("dateAdded"))
+        if added is not None and added >= started - timedelta(minutes=1):
+            return True
+    return False
+
+
+def run_ghl_callback_check(session: Session, settings: Any, now: datetime | None = None, *, ghl: Any = None, conv: Any = None,
+                           send: Callable[..., None] | None = None, force: bool = False, lookback: timedelta | None = None,
+                           notify_pending: bool = True, history: bool = False, limit: int | None = None) -> dict:
+    """GHL shared voice agent calls where the lead asked to be called back and nothing happened -> one follow-up each.
+
+    Runs on the alert cycle; does work in the first two minutes of every `ghl_callback_check_minutes` (default 15). A call is
+    looked at once it is 30 business minutes old and up to 72 hours (`lookback` widens it for a history load). See the spec/50
+    addendum 2026-12-16 for the rules. Never raises for one call: a failure is logged and the next call is tried."""
+    from app.core import callback_request as cr
+    from app.core import shared_voice_actions as sva
+    from app.core.shared_voice_result import DIALER
+
+    cap = limit or MAX_CALLS_PER_RUN
+    now = now or datetime.now(timezone.utc)
+    stats = {"seen": 0, "no_request": 0, "handled": 0, "booked_on_call": 0, "transfer_task": 0, "stopped": 0,
+             "appointment_booked": 0, "staff_reached": 0, "already_there": 0, "errors": 0, "throttled": False}
+    try:
+        every = max(1, int(_cfg(session, settings, "ghl_callback_check_minutes", "15") or 15))
+    except (TypeError, ValueError):
+        every = 15
+    if not force and now.minute % every >= 2:
+        stats["throttled"] = True
+        return stats
+    rows = session.execute(text("""
+        SELECT ce.call_id, ce.contact_id, ce.start_time_utc, ce.detected_intent, ce.transcript, ce.raw_payload_json,
+               ce.lead_name, ce.campaign_name, ce.id
+        FROM call_events ce
+        WHERE ce.status = 'completed' AND ce.start_time_utc >= :since AND ce.start_time_utc <= :cut
+          AND ce.transcript IS NOT NULL AND ce.transcript <> ''
+          AND CAST(ce.raw_payload_json AS TEXT) LIKE :dialer
+          AND NOT EXISTS (SELECT 1 FROM callback_followups f WHERE f.source = 'call' AND f.source_id = ce.call_id)
+        ORDER BY ce.start_time_utc"""),
+        {"since": now - (lookback or CALL_LOOKBACK), "cut": now - CALL_WAIT, "dialer": f'%"dialer": "{DIALER}"%'}).fetchall()
+    directory = cf.parse_directory(_cfg(session, settings, "staff_directory", None))
+    staff_ids = _staff_ids(directory, _cfg(session, settings, "audit_ai_user_ids", None))
+    own_ghl = own_conv = False
+    try:
+        for call_id, cora_id, started, intent, transcript, raw, lead_name, campaign, ce_id in rows:
+            if stats["handled"] >= cap:
+                break
+            raw = raw if isinstance(raw, dict) else (json.loads(raw) if isinstance(raw, (str, bytes)) else {})
+            if raw.get("dialer") != DIALER:
+                continue                                          # the LIKE prefilter is only a speed-up
+            if isinstance(started, str):
+                started = datetime.fromisoformat(started)
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            if not cf.business_due(started, now, CALL_WAIT):
+                continue
+            stats["seen"] += 1
+            asked = cr.find_request(transcript)
+            if not asked:
+                stats["no_request"] += 1
+                continue
+            outcome = sva.outcome_of(raw)
+            if outcome.get("booking") == sva.BOOKING_CONFIRMED:
+                stats["booked_on_call"] += 1
+                continue
+            if outcome.get("transfers"):
+                stats["transfer_task"] += 1                       # spec/57: the CHECK TRANSFER task already asks a person to call
+                continue
+            ghl_id = str(raw.get("ghl_contact_id") or "") or cora_id
+            if (intent or "") in _STOP_CALL_INTENTS or _stopped_since(session, ghl_id, started) or (
+                    cora_id and cora_id != ghl_id and _stopped_since(session, cora_id, started)):
+                stats["stopped"] += 1
+                continue
+            try:
+                if ghl is None:
+                    from app.adapters.ghl import GHLClient
+
+                    ghl, own_ghl = GHLClient(settings=settings), True
+                if appointment_after(ghl.list_contact_appointments(ghl_id), started):
+                    stats["appointment_booked"] += 1
+                    continue
+            except Exception as exc:                              # unreadable: put it up rather than lose a real request
+                logger.warning("ghl_callback_check: appointments not readable for call %s: %s", call_id, type(exc).__name__)
+            try:
+                if conv is None:
+                    conv, own_conv = _conv_client(settings), True
+                if staff_reach_after(conv, ghl_id, started, staff_ids) is not None:
+                    stats["staff_reached"] += 1
+                    continue
+            except Exception as exc:
+                logger.warning("ghl_callback_check: conversation not readable for call %s: %s", call_id, type(exc).__name__)
+            day, clock, note = cr.requested_day_clock(transcript)
+            requested = cf.resolve_day_clock(day, clock, started) or ""
+            try:                                                  # the team the call was about; unreadable -> admissions
+                with session.begin_nested():
+                    analysis = session.execute(text(
+                        "SELECT output_json FROM classification_results WHERE call_event_id = :c "
+                        "AND prompt_family = 'ghl_call_analysis' ORDER BY created_at DESC LIMIT 1"), {"c": ce_id}).first()
+            except Exception as exc:
+                logger.warning("ghl_callback_check: call analysis not readable for call %s: %s", call_id, type(exc).__name__)
+                analysis = None
+            out = analysis[0] if analysis else {}
+            out = out if isinstance(out, dict) else (json.loads(out) if isinstance(out, (str, bytes)) else {})
+            kind = cf.kind_from_analysis(out.get("assign_to"), out.get("lead_classification"), directory) or "admissions"
+            summary = (str(raw.get("summary") or "").strip() or str(out.get("call_detailed_summary") or "").strip())[:600]
+            local = started.astimezone(ZoneInfo(cf.DEFAULT_TZ))
+            happened = (f"On the AI call of {local:%a %b} {local.day}, {local:%I:%M %p} Central the lead asked to be called back "
+                        f"(\"{asked}\"). GHL booked nothing, and no appointment or staff call, text or email followed.")
+            try:
+                row = follow_up(
+                    session, settings, source="call", source_id=call_id, contact_id=ghl_id, kind=kind, target_name=None,
+                    callback_wanted=True, time_is_clear=bool(requested), requested_local=requested, summary=summary,
+                    lead_name=lead_name or str(raw.get("lead_name") or ""), lead_phone=str(raw.get("phone_number_to") or (cora_id if str(cora_id or "").startswith("+") else "")),
+                    campaign=campaign or "", asked_for="a call back", flag_key="callback_followup_enabled", ghl=ghl, now=now,
+                    send=send, created_at=started if history else None, notify_pending=notify_pending, what_happened=happened,
+                    timing_note=note)
+            except Exception as exc:
+                stats["errors"] += 1
+                logger.error("ghl_callback_check: follow-up failed for call %s: %s", call_id, exc)
+                continue
+            if row is None:
+                stats["already_there"] += 1
+            else:
+                stats["handled"] += 1
+                logger.info("ghl_callback_check: callback request put up | call_id=%s time_clear=%s", call_id, bool(requested))
+    finally:
+        if own_ghl and ghl is not None:
+            ghl.close()
+        if own_conv and conv is not None:
+            conv.close()
+    return stats
