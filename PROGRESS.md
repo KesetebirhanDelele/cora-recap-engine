@@ -4039,3 +4039,10 @@ Kes's inputs: (1) booking is only for leads who ask for a person or an in-depth 
 - Source: not a workflow (messages are source "app", no workflow id); it is the Voice AI agent's post-call notification. Our GHL keys cannot read Voice AI agent settings (401).
 - Fix (Kes, 2026-12-17): turned off the post-call recap email in shared_voice_caller's post-call settings in GHL. Kes: no code change needed. Action: Resolve the alert on the dashboard.
 - Not checked: whether the AI Receptionist agent still sends recaps (earlier recaps also came from it, e.g. 10-14 and 12-10); if one arrives with employment wording, the same alert will fire.
+
+## 2026-12-17 - Alert shared_voice_ingest_failed: call result reader hung on a garbled transcript (fixed, spec 57)
+- Alert d38cc670 (22:54 UTC): handoff 2c788b44 (Cold Lead, GHL contact ABv8mlChbyhEjY3CKsx3). GHL placed the call 22:23 UTC, 313 s, call log and transcript present. The reader found it, then hung in classify_call: the person side was 28 "(unintelligible)" markers and one word, and the "unintelligible only" pattern doubled its run time per marker (reproduced: 12 markers 6 s). RQ killed it at 180 s on attempts 2-5 (22:35, 22:54, 23:12, 23:30); other handoffs read in ~1 s. Verdict: real problem, code bug.
+- Fix (branch fix/shared-voice-unintelligible-regex-hang): `_unintelligible_only` removes the markers and looks for a word character; same meaning as before (0 disagreements with the old pattern on 20,000 random inputs). Tests added (old-rule cases; 28 markers with/without a word under 1 s). Spec 57: Correction 2026-12-17.
+- Tests: test_shared_voice_result.py 195 pass. Full unit suite 3,663 pass, 7 fail; the same 7 fail without this change (admin queues, cadence cap, GHL task payload, inbound CRM task), not caused by it. ruff clean on changed files (287 older errors elsewhere, unchanged).
+- Checked on the server before deploy (new rule in memory only): the real call classifies as completed in 0.0003 s.
+- Open: after a crash the reader retries every 15 min with no end; a cap is a possible later ticket. The new rule is not deployed until the note below says so.

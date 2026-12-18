@@ -4,6 +4,7 @@ No network, no real GHL, no calls: a fake GHL client and an in-memory SQLite dat
 """
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -209,6 +210,27 @@ def test_more_greetings_screeners_and_menus_are_voicemail(said, duration):
 def test_refusals_and_short_replies_stay_a_conversation(said, duration):
     assert svr.classify_call(_call(said), duration) == ("completed", "")
 
+
+
+@pytest.mark.parametrize("said,expected", [
+    ("(unintelligible audio)", True), ("(Unintelligible)", True), ("unintelligible", True),
+    ("(unintelligible audio). (unintelligible) ... (unintelligible audio)?", True),
+    ("(unintelligible audio) Yes.", False), ("Hello? (unintelligible)", False),
+    ("(unintelligible audio)_", False),          # "_" is a word character: same as the old pattern
+    ("Okay.", False), ("", False), ("...", False),
+])
+def test_unintelligible_only_matches_the_old_rule(said, expected):
+    assert svr._unintelligible_only(said) is expected
+
+
+@pytest.mark.parametrize("tail,expected", [(" Yes.", "completed"), ("", "voicemail")])
+def test_many_unintelligible_markers_are_classified_fast(tail, expected):
+    # Real call 2026-12-17: 5 minutes, the person side was 28 markers and one word. The old pattern took longer than the
+    # reader's 3-minute limit on it (12 markers already took 6 s), so the call result never reached Cora.
+    said = " ".join(["(unintelligible audio)."] * 14 + ["(unintelligible)"] * 14) + tail
+    started = time.perf_counter()
+    assert svr.classify_call(_call(said), 313) == (expected, expected if expected == "voicemail" else "")
+    assert time.perf_counter() - started < 1.0
 
 
 def test_a_long_real_conversation_that_mentions_a_message_is_not_voicemail():

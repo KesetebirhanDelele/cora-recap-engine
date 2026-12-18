@@ -213,3 +213,18 @@ Rules (`app/core/shared_voice_result.py`):
 Open: GHL controls the actual dial time of a handed-over call. On 2026-12-04 three calls handed over the evening before
 were placed 7:25-8:03 AM Central. Cora stays on GHL (Kes, 2026-12-04); Kes aligned the agent and workflow time windows
 to 10 AM-8 PM Central. Watch whether GHL keeps to them.
+
+## Correction 2026-12-17: the "unintelligible only" check must not slow down on long transcripts
+
+Found live (alert `shared_voice_ingest_failed`, 2026-12-17): a 5-minute Cold Lead call whose person side was 28
+"(unintelligible)" markers and one word. The old check was one repeated pattern that matched each "(" two ways, so its
+run time doubled with every marker (12 markers: 6 s; 28: far past the reader's 3-minute job limit). The result reader
+timed out on every retry and the call result never reached call processing.
+
+Rules (`app/core/shared_voice_result.py` `_unintelligible_only`):
+- Same meaning as before: voicemail only when the person side holds at least one unintelligible marker and nothing but
+  punctuation and spaces besides. Any word means completed.
+- Checked by removing the markers and looking for a word character, never by one pattern repeated over the whole text.
+  Any new pattern run on the whole person side must not be able to match the same text in two ways inside a repetition.
+- Acceptance: tests in `tests/unit/test_shared_voice_result.py` (old-rule cases; 28 markers with and without a word,
+  classified in under 1 second).

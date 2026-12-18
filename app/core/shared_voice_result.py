@@ -77,7 +77,18 @@ _REFUSAL = re.compile(
     r"stop\s+call|don[’']?t\s+call|do\s+not\s+call|wrong\s+number|not\s+interested|remove\s+(?:me|my)|take\s+me\s+off|"
     r"unsubscribe", re.IGNORECASE)
 # Nothing understood at all (only the transcriber's marker). Voicemail, so the lead keeps its retry (Kes, 2026-12-08).
-_UNINTELLIGIBLE_ONLY = re.compile(r"(?:\W*\(?unintelligible(?:\s+audio)?\)?)+\W*", re.IGNORECASE)
+# Checked by removing the markers, NOT by one repeated pattern: "(?:\W*\(?unintelligible...)+\W*" matched each "(" two
+# ways, so its run time doubled with every marker. A real 5-minute call (2026-12-17) whose person side was 28 markers and
+# one word hung the result reader past its 3-minute limit on every retry.
+_UNINTELLIGIBLE_MARK = re.compile(r"\(?unintelligible(?:\s+audio)?\)?", re.IGNORECASE)
+_WORD_CHAR = re.compile(r"\w")
+
+
+def _unintelligible_only(said: str) -> bool:
+    """True when the person's side holds at least one unintelligible marker and nothing else but punctuation/space."""
+    if not _UNINTELLIGIBLE_MARK.search(said):
+        return False
+    return _WORD_CHAR.search(_UNINTELLIGIBLE_MARK.sub(" ", said)) is None
 _ALL_MACHINE_MAX_CHARS = 400   # longer than this, only the screener rule may call it a machine
 # An automated payment line (real call, 2026-12-04). Voicemail only when that is the last sentence heard.
 _PAYMENT_LINE = re.compile(r"make\s+a\s+payment\s+using\s+(?:an|our)\s+automated\s+system\W*$", re.IGNORECASE)
@@ -184,7 +195,7 @@ def classify_call(transcript: str | None, duration_seconds: int | None) -> tuple
         # Nobody spoke: the agent hung up on voicemail, or talked into a mailbox (8 silent calls of 42-67 s, week of
         # 2026-12-07, none with a person). Never a conversation, whatever the length.
         return "voicemail", "voicemail"
-    if _UNINTELLIGIBLE_ONLY.fullmatch(said) or _is_machine_message(said):
+    if _unintelligible_only(said) or _is_machine_message(said):
         return "voicemail", "voicemail"
     return "completed", ""
 
