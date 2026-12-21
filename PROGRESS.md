@@ -4050,3 +4050,17 @@ Kes's inputs: (1) booking is only for leads who ask for a person or an in-depth 
 - A second alert for the same handoff (bc0ee1c5, attempt 12, 01:39 UTC) fired before the deploy. Action: Resolve both alerts (d38cc670, bc0ee1c5) on the dashboard.
 - Not checked: the call's downstream result (intent, follow-up) in the dashboard. Server note: /opt/cora-recap-engine has an uncommitted local change to scripts/server_disk_hygiene.sh (there before this deploy, left as is).
 - Done 2026-12-18 02:33 UTC: both alerts (d38cc670, bc0ee1c5) resolved as kes with the fix note, same steps as the dashboard Resolve button (audit line + resolved email to the alert inbox, Ali cc). Email step reported no failure; arrival not checked.
+
+## 2026-12-21 - Unanswered-email check: a vendor selling to Colaberry is not a lead (spec 50)
+- Kes flagged two call-back rows that should not exist: Tina Miller (tax/accounting pitch, row d680ab53, source 4tGJ9KBI7wyatvFIzHJj) and Grant Wilson (estimating/takeoff pitch, "keep us in mind" after our "no", row 9cdedbc1, source hS09TIb9zeAquRioWyJb). Both dry_run / approval pending; nothing booked or sent.
+- Root cause: the email prompt told the AI every writer is a lead or student, so a pitch read as "waiting for an answer"; Tina's offer of a consultation read as callback_wanted=yes. 3 of the 8 rows rejected in the last 30 days were the same kind of pitch.
+- Fix (branch fix/unanswered-email-vendor-pitches): the prompt asks `selling_to_us` (yes when the writer sells their own services to Colaberry; no when they ask about our training, even if they mention their business). Checked first in run_unanswered_email_check: yes -> skipped_vendor, no row, no staff email, no opt-out review. Missing or unclear -> treated as a lead.
+- Tests: test_callback_followup.py + test_unanswered_email_context.py 142 pass (7 new); full unit suite 3,670 pass, the same 7 known failures; ruff clean.
+- Eval (server, new prompt in memory, real model): all 10 email rows of the last 30 days -> 5 pitches marked yes, 5 genuine marked no (10/10).
+- Open: Tina's and Grant's rows still need closing as "Not genuine" (dashboard). Known, not fixed: skipped emails (declines, now vendors) have no ledger row, so they are re-read each 30-min check within the 72-hour lookback.
+
+## 2026-12-21 - Explorer GHL contacts restored by Ali (read-only check)
+- Ali (email 12-21 18:07 UTC): GHL contact creation back on; 222 sign-ups since Dec 6 now have a contact tagged ai-explorer; 8 of the older lead IDs linked; 12398 rejected by GHL (Ali investigating); asks for the tenth ID (Kes's 12-17 email listed nine).
+- GHL read: 179 contacts added 12-21 (almost all 17:00-18:00 UTC) carry ai-explorer (guard accepts "ai explorer" and "ai-explorer"); 77 older contacts updated today. 171 of 179 also carry src-open_house / brand-open_house (Ali's platform's normal Open House tags, spec 40); source is empty, not "api v1".
+- Today's Explorer run (13:16 UTC) was before Ali's fix: 65 without a GHL link. Older unlinked IDs today: 10412, 12853, 21770, 21773, 23929, 24427, 24428. The "tenth" from 12-16 (10657) has not appeared since 12-17; 21773 appeared 12-18 -> the ID to send Ali is 21773.
+- Next: after the 12-22 run (~13:15 UTC) check skipped_no_ghl_url falls from 65 to near 0 (only 12398 expected).

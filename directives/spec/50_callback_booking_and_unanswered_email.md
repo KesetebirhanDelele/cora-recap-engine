@@ -157,3 +157,21 @@ a staff call after the call -> skipped as staff_reached; an appointment added af
 
 **Evals.** `tests/unit/test_callback_request.py` (detector and time extraction: positives, negatives, voicemail-like lines,
 fragmented GHL lines) and `tests/unit/test_ghl_callback_check.py` (selection, each skip reason, unreadable reads, ledger).
+
+## Correction 2026-12-21: a vendor selling to Colaberry is not a lead
+
+Found live: two unanswered emails were put up for Rose to call back (Tina Miller, a tax and accounting firm following up
+on its own cold pitch; Grant Wilson, an estimating firm answering our "no thanks" with "keep us in mind"). 3 of the 8
+emails rejected as not genuine in the 30 days before were the same kind of pitch. The email analysis assumed every writer
+was a lead or student.
+
+Rules (`app/services/callback_followup.py`):
+- The email analysis also answers `selling_to_us`: yes when the writer offers or sells their own services or products to
+  Colaberry (vendor or marketing pitch, including a follow-up after we said no); no when they ask about Colaberry's
+  training, enrollment, payment or their own account, even if they mention their own business.
+- `selling_to_us` = yes: no follow-up row, no staff email, no opt-out review; counted as `skipped_vendor` and logged.
+  Checked before `callback_wanted`: a pitch that offers a call is still not a lead's request. Missing or any other value
+  = treated as a lead (a real request is never dropped by a missing field).
+- Acceptance: tests in `tests/unit/test_callback_followup.py` (the two real pitches; a pitch offering a call; a business
+  owner asking about enrollment; field missing). Eval on the 10 real emails of 2026-11-21 to 12-21: 5 of 5 pitches marked,
+  0 of 5 genuine emails marked.

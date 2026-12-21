@@ -404,6 +404,39 @@ def test_email_unanswered_for_over_30_business_minutes_alerts_rose_once(session)
     assert out2["handled"] == 0 and sent2 == []
 
 
+@pytest.mark.parametrize("got", [
+    # Real 2026-12-21: a tax and accounting firm following up on its own cold pitch.
+    {"selling_to_us": "yes", "purpose_summary": "Tina is following up to offer tax preparation services."},
+    # Real 2026-12-18: an estimating firm answering our "no thanks" with "keep us in mind".
+    {"selling_to_us": "yes", "purpose_summary": "They are offering estimating or quantity takeoff support."},
+    # A pitch that offers a call is still not a lead asking for one.
+    {"selling_to_us": "YES", "callback_wanted": "yes", "time_is_clear": "yes", "requested_day": "tomorrow",
+     "requested_clock": "14:00", "purpose_summary": "A vendor offers a call to discuss pricing."},
+])
+def test_a_vendor_selling_to_colaberry_gets_no_follow_up(session, got):
+    add_inbound(session, "m1", 45)
+    with patch.object(svc, "_review_opt_out") as review:
+        out, sent = run_emails(session, analyze=lambda b: got)
+    assert out["skipped_vendor"] == 1 and out["handled"] == 0 and sent == []
+    assert session.execute(text("SELECT count(*) FROM callback_followups")).scalar() == 0
+    review.assert_not_called()                                  # not a lead opting out: nothing for the opt-out review
+
+
+@pytest.mark.parametrize("got", [
+    {"selling_to_us": "no", "callback_wanted": "yes", "purpose_summary": "A business owner asks about enrolling their staff."},
+    {"callback_wanted": "yes", "purpose_summary": "Asks for a call."},             # field missing: treated as a lead
+    {"selling_to_us": "maybe", "callback_wanted": "yes", "purpose_summary": "Asks for a call."},
+])
+def test_a_lead_is_still_followed_up_when_not_marked_as_a_vendor(session, got):
+    add_inbound(session, "m1", 45)
+    out, sent = run_emails(session, analyze=lambda b: got)
+    assert out["skipped_vendor"] == 0 and out["handled"] == 1 and len(sent) == 1
+
+
+def test_the_email_prompt_asks_whether_the_writer_is_selling_to_us():
+    assert "selling_to_us" in svc._EMAIL_PROMPT and "vendor" in svc._EMAIL_PROMPT
+
+
 def test_the_email_check_only_works_every_30_minutes_not_every_minute(session):
     add_inbound(session, "m1", 45)
     for minute, works in [(0, True), (1, True), (2, False), (15, False), (29, False), (30, True), (31, True), (45, False)]:

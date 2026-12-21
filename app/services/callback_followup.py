@@ -655,12 +655,17 @@ def backfill_calls(session: Session, settings: Any, days: int = 21, *, ghl: Any 
 # ── unanswered lead emails ──────────────────────────────────────────────────
 
 _EMAIL_PROMPT = (
-    "You read ONE email a lead or student wrote to Colaberry staff. Reply with JSON only: "
+    "You read ONE email someone wrote to Colaberry staff: usually a lead or student, sometimes a vendor selling to Colaberry. "
+    "Reply with JSON only: "
     "{\"callback_wanted\": \"yes|no\", \"requested_day\": \"today|tomorrow|monday..sunday|MM-DD or empty\", "
     "\"requested_clock\": \"HH:MM 24-hour or empty\", \"time_is_clear\": \"yes|no\", "
     "\"purpose_summary\": \"1-2 plain sentences for a staff member: who they are and what they want; say they, not he or she\", "
     "\"timing_note\": \"the writer's own words about when they want a reply or call, or empty\", "
-    "\"asks_to_stop\": \"yes|no\", \"declines_offer\": \"yes|no\"}. "
+    "\"asks_to_stop\": \"yes|no\", \"declines_offer\": \"yes|no\", \"selling_to_us\": \"yes|no\"}. "
+    "selling_to_us is yes when the writer offers or sells THEIR OWN services or products TO Colaberry: a vendor or marketing "
+    "pitch (estimating or quantity takeoff, accounting or tax, SEO, staffing, software, a partnership offer), including a polite "
+    "follow-up or 'keep us in mind' after we said no. It is no when they ask about Colaberry's training, enrollment, classes, "
+    "payment or their own account, or want to join, even if they mention their own business or job. "
     "You may also get OUR LAST MESSAGE to them. It is context only: it shows what they were answering. It is NOT their words; "
     "never report anything from it as something they said or want. "
     "asks_to_stop is yes only when the writer asks us to stop contacting or emailing them, or says they want no more "
@@ -758,6 +763,12 @@ def _wants_no_follow_up(body: str, got: dict) -> str | None:
     return "decline" if str(got.get("declines_offer", "no")).lower() == "yes" else None
 
 
+def _is_sales_pitch(got: dict) -> bool:
+    """The writer is selling their own services to Colaberry (a vendor pitch), not a lead or student asking about Colaberry.
+    Checked before `callback_wanted`: a pitch that offers a call ("happy to set up a quick call") is still not a lead's request."""
+    return str(got.get("selling_to_us", "no")).strip().lower() == "yes"
+
+
 def _review_opt_out(session: Session, contact_id: str, ext_id: str, body: str, *, kind: str = oo.DND,
                     phrase: str = "email analysis: asks to stop") -> None:
     """Only the email analysis saw a stop request or a "no": put it on the opt-out review list so a person decides (DND or not
@@ -786,7 +797,8 @@ def run_unanswered_email_check(session: Session, settings: Any, now: datetime | 
     `history=True` dates each row at the email's arrival so the dashboard and the 'reached' check read correctly."""
     cap = limit or MAX_EMAILS_PER_RUN
     now = now or datetime.now(timezone.utc)
-    stats = {"seen": 0, "handled": 0, "skipped_internal": 0, "skipped_opt_out": 0, "declined": 0, "answered": 0, "throttled": False}
+    stats = {"seen": 0, "handled": 0, "skipped_internal": 0, "skipped_opt_out": 0, "skipped_vendor": 0, "declined": 0, "answered": 0,
+             "throttled": False}
     try:
         every = max(1, int(_cfg(session, settings, "unanswered_email_check_minutes", "30") or 30))
     except (TypeError, ValueError):
@@ -845,6 +857,12 @@ def run_unanswered_email_check(session: Session, settings: Any, now: datetime | 
             else:                                                     # context: what they were answering (never mixed into their words)
                 context = quoted or (our_last_message(conv, contact_id, received_at) if conv is not None else "")
                 got = analyze_email(settings, body or "", now, context=context)
+            if _is_sales_pitch(got):
+                # 2026-12-21: vendors pitching tax and estimating services to Colaberry were put up for Rose to call back
+                # (5 such emails in 30 days). They are not leads: no call-back, no staff email, no opt-out review.
+                stats["skipped_vendor"] += 1
+                logger.info("callback_followup: email %s is a vendor pitch to Colaberry, no follow-up", ext_id)
+                continue
             stop = _wants_no_follow_up(body or "", got)
             if stop:
                 if stop == "model":
