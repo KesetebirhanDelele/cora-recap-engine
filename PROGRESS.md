@@ -4057,6 +4057,7 @@ Kes's inputs: (1) booking is only for leads who ask for a person or an in-depth 
 - Fix (branch fix/unanswered-email-vendor-pitches): the prompt asks `selling_to_us` (yes when the writer sells their own services to Colaberry; no when they ask about our training, even if they mention their business). Checked first in run_unanswered_email_check: yes -> skipped_vendor, no row, no staff email, no opt-out review. Missing or unclear -> treated as a lead.
 - Tests: test_callback_followup.py + test_unanswered_email_context.py 142 pass (7 new); full unit suite 3,670 pass, the same 7 known failures; ruff clean.
 - Eval (server, new prompt in memory, real model): all 10 email rows of the last 30 days -> 5 pitches marked yes, 5 genuine marked no (10/10).
+- Deployed 2026-12-21 ~18:35 UTC (5444b6d merged into feat/ghl-call-conversation-sync, pushed, `docker compose up -d --build`). Live checks 18:36 UTC: all 13 services up, api and dashboard-api health 200, worker-default runs the new prompt (selling_to_us present), 0 tracebacks in 3 min. Not checked yet: a real vendor email being skipped live (none since deploy).
 - Open: Tina's and Grant's rows still need closing as "Not genuine" (dashboard). Known, not fixed: skipped emails (declines, now vendors) have no ledger row, so they are re-read each 30-min check within the 72-hour lookback.
 
 ## 2026-12-21 - Explorer GHL contacts restored by Ali (read-only check)
