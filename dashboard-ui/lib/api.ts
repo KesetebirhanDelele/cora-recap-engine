@@ -841,3 +841,59 @@ export async function fetchAdmissionsReport(q: AdmissionsQuery): Promise<Admissi
 export function admissionsCsvUrl(kind: "calls" | "appointments", q: AdmissionsQuery): string {
   return `/dashboard/admissions-report/${kind}.csv?${new URLSearchParams(admissionsParams(q)).toString()}`;
 }
+
+// ── Explorer conversation insights (spec/60) ─────────────────────────────────
+
+export type ExplorerIntent = "interested" | "interested_not_now" | "not_interested" | "unknown";
+
+export interface ExplorerInsightsQuery {
+  start?: string; end?: string; caller?: "" | "staff" | "ai"; direction?: "" | "outbound" | "inbound";
+  stage?: string; intent?: "" | ExplorerIntent;
+}
+
+export interface ExplorerTheme { key: string; count: number; share: number; examples: string[] }
+
+export interface ExplorerPerson {
+  ghl_contact_id: string; name: string | null; link: string | null; stage: string | null;
+  calls: number; conversations: number; had_conversation: boolean; intent: ExplorerIntent | null;
+  last_conversation: string | null; last_call: string; blocker: string | null; blocker_when: string | null;
+  callback: boolean; callback_when: string | null; asked_to_stop: boolean; open_house: string;
+  change_after_open_house: { before: ExplorerIntent; after: ExplorerIntent } | null; quote: string;
+  staff_tags: string[]; stop_reason: string | null; disagreement: string | null;
+  group: string; action: string; action_when: string; owner: string;
+}
+
+export interface ExplorerInsights {
+  range: { start: string; end: string };
+  meta: { explorers: number; prompt_version: string; last_analysed: string | null; since: string; calls_stored: number };
+  funnel: { calls: number; reached: number; conversations: number; people_called: number; people_talked: number;
+            by_caller: Record<string, number>; by_direction: Record<string, number> };
+  no_conversation: { reason: string; label: string; count: number }[];
+  intent_by_person: Record<ExplorerIntent, number>;
+  intent_by_call: Record<ExplorerIntent, number>;
+  intent_by_month: ({ month: string } & Record<ExplorerIntent, number>)[];
+  themes_scope: { intent: ExplorerIntent | null; conversations: number };
+  questions: ExplorerTheme[]; objections: ExplorerTheme[]; priorities: ExplorerTheme[];
+  blockers: { key: string; count: number }[];
+  callbacks: number;
+  open_house: Record<string, number>;
+  change_after_open_house: ExplorerPerson[];
+  disagreements: ExplorerPerson[];
+  playbook: { group: string; label: string; action: string; when: string; owner: string; people: number }[];
+  people: ExplorerPerson[];
+}
+
+function insightsParams(q: ExplorerInsightsQuery): Record<string, string> {
+  const p: Record<string, string> = {};
+  Object.entries(q).forEach(([k, v]) => { if (v) p[k] = String(v); });
+  return p;
+}
+
+export async function fetchExplorerInsights(q: ExplorerInsightsQuery): Promise<ExplorerInsights> {
+  return get<ExplorerInsights>("/dashboard/explorer-insights", insightsParams(q));
+}
+
+/** Same-origin link for a CSV download (the session cookie goes with it). */
+export function explorerInsightsCsvUrl(kind: "calls" | "people", q: ExplorerInsightsQuery): string {
+  return `/dashboard/explorer-insights/${kind}.csv?${new URLSearchParams(insightsParams(q)).toString()}`;
+}

@@ -1115,6 +1115,92 @@ def get_admissions_appointments_csv(p: dict = Depends(_admissions_params), sessi
                          f"admissions-appointments-{p['start']}-to-{p['end']}.csv")
 
 
+# ── Explorer conversation insights (spec/60) ─────────────────────────────────
+
+def _insights_params(
+    start: str | None = Query(None, description="YYYY-MM-DD (default 2026-07-01)"),
+    end: str | None = Query(None, description="YYYY-MM-DD inclusive (default today)"),
+    caller: str | None = Query(None, pattern="^(staff|ai)$"),
+    direction: str | None = Query(None, pattern="^(outbound|inbound)$"),
+    stage: str | None = Query(None, max_length=64),
+    intent: str | None = Query(None, pattern="^(interested|interested_not_now|not_interested|unknown)$"),
+) -> dict[str, Any]:
+    from datetime import date as _date
+    from datetime import time as _time
+    from datetime import timedelta as _td
+    from datetime import timezone as _tz
+
+    from app.core import explorer_insights as ei
+
+    try:
+        s_ = _date.fromisoformat(start or ei.SINCE)
+        e_ = _date.fromisoformat(end) if end else datetime.now(_tz.utc).date()
+        if e_ < s_:
+            raise ValueError("end must be on or after start")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"start": s_, "end": e_, "lo": datetime.combine(s_, _time(), _tz.utc),
+            "hi": datetime.combine(e_ + _td(days=1), _time(), _tz.utc),
+            "filters": ei.Filters(caller=caller, direction=direction, stage=stage, intent=intent)}
+
+
+def _insights_report(p: dict, session: Session) -> dict[str, Any]:
+    from app.config import get_settings
+    from app.services import explorer_insights
+
+    try:
+        return explorer_insights.build_insights(session, get_settings(), p["filters"], p["lo"], p["hi"])
+    except Exception as exc:  # GHL unreachable: say so rather than show wrong numbers
+        logger.warning("explorer insights report failed: %s", exc)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Could not read the Explorer list from GHL. Try again in a minute.") from exc
+
+
+@router.get("/explorer-insights")
+def get_explorer_insights(p: dict = Depends(_insights_params), session: Session = Depends(get_db)) -> dict[str, Any]:
+    """What Explorers said on calls: funnel, reasons, final intent, questions, priorities, Open House and the
+    engagement playbook (spec/60). Read-only."""
+    rep = _insights_report(p, session)
+    rep.pop("_rows", None)
+    rep["range"] = {"start": p["start"].isoformat(), "end": p["end"].isoformat()}
+    return rep
+
+
+def _rows_to_csv(columns: tuple[str, ...], rows) -> str:
+    import csv
+    import io
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(columns)
+    w.writerows(rows)
+    return buf.getvalue()
+
+
+@router.get("/explorer-insights/calls.csv")
+def get_explorer_insights_calls_csv(p: dict = Depends(_insights_params), session: Session = Depends(get_db)):
+    """One row per Explorer call read (no transcripts, no phone numbers) (spec/60)."""
+    from app.core import explorer_insights as ei
+    from app.services import explorer_insights
+
+    rep = _insights_report(p, session)
+    lo, hi = p["lo"], p["hi"]
+    rep["_rows"] = [r for r in rep["_rows"] if lo <= r["call_time"] < hi]
+    return _csv_response(_rows_to_csv(ei.CALL_CSV_COLUMNS, explorer_insights.call_csv_rows(rep)),
+                         f"explorer-calls-{p['start']}-to-{p['end']}.csv")
+
+
+@router.get("/explorer-insights/people.csv")
+def get_explorer_insights_people_csv(p: dict = Depends(_insights_params), session: Session = Depends(get_db)):
+    """One row per Explorer called: latest intent, Open House, playbook group and suggested action (spec/60)."""
+    from app.core import explorer_insights as ei
+    from app.services import explorer_insights
+
+    rep = _insights_report(p, session)
+    return _csv_response(_rows_to_csv(ei.PEOPLE_CSV_COLUMNS, explorer_insights.people_csv_rows(rep)),
+                         f"explorer-people-{p['start']}-to-{p['end']}.csv")
+
+
 @router.get("/delivery-health/{channel}")
 def get_delivery_health_detail(
     channel: str = Path(..., pattern="^(email|sms|call)$"), session: Session = Depends(get_db),

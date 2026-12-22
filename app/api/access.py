@@ -47,6 +47,9 @@ VIEWER_GET_PATHS: tuple[str, ...] = (
     "/dashboard/admissions-report",                    # spec/59 (Taiwo)
     "/dashboard/admissions-report/calls.csv",
     "/dashboard/admissions-report/appointments.csv",
+    "/dashboard/explorer-insights",                    # spec/60 (Ali)
+    "/dashboard/explorer-insights/calls.csv",
+    "/dashboard/explorer-insights/people.csv",
 )
 _VIEWER_RE = tuple(re.compile("^" + re.escape(p).replace(r"\{id\}", "[^/]+") + "/?$") for p in VIEWER_GET_PATHS)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

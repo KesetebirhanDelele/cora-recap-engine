@@ -79,6 +79,7 @@ _JOB_QUEUE_ATTRS: dict[str, str] = {
     "ai_cold_lead_tagging_scan":  "rq_quality_queue",
     "explorer_queue_sync":        "rq_quality_queue",
     "signup_intake_sync":         "rq_default_queue",
+    "explorer_insights_daily":    "rq_quality_queue",
     "holiday_calendar_sync":      "rq_default_queue",
     "ingest_shared_voice_call":   "rq_default_queue",
     "shared_transfer_notice":     "rq_callback_queue",
@@ -99,6 +100,7 @@ _JOB_TIMEOUT_SECONDS: dict[str, int] = {
     "ai_cold_lead_tagging_scan": 1800,
     "explorer_queue_sync": 900,
     "signup_intake_sync": 600,
+    "explorer_insights_daily": 2400,   # up to ~200 AI call reads (spec/60)
 }
 
 # Maps WORKER_ROLE value → list of settings attributes for the queues to listen on.
@@ -220,6 +222,7 @@ def get_job_registry() -> dict[str, object]:
     from app.worker.jobs.ai_cold_lead_tagging_jobs import ai_cold_lead_tagging_scan_job
     from app.worker.jobs.explorer_queue_jobs import explorer_queue_sync_job
     from app.worker.jobs.signup_intake_jobs import signup_intake_sync_job
+    from app.worker.jobs.explorer_insights_jobs import explorer_insights_daily_job
     from app.worker.jobs.holiday_calendar_jobs import holiday_calendar_sync_job
     from app.worker.jobs.shared_transfer_jobs import shared_transfer_notice_job
     from app.worker.jobs.shared_voice_jobs import ingest_shared_voice_call_job
@@ -262,6 +265,8 @@ def get_job_registry() -> dict[str, object]:
         "explorer_queue_sync": explorer_queue_sync_job,
         # Refactored sign-up intake summary - hourly (spec/40)
         "signup_intake_sync": signup_intake_sync_job,
+        # Explorer conversation insights - daily read of new Explorer calls (spec/60); no-op while flag is off
+        "explorer_insights_daily": explorer_insights_daily_job,
         # Official federal holiday calendar - daily (spec/56)
         "holiday_calendar_sync": holiday_calendar_sync_job,
         # Read the result of a call handed to the GHL shared voice agent (spec/57 C6)
@@ -371,6 +376,14 @@ def run() -> None:
             logger.info("Sign-up intake sync ensured on startup")
         except Exception as exc:
             logger.warning("Could not ensure sign-up intake sync on startup: %s", exc)
+
+        # Ensure the daily Explorer conversation insights job is scheduled on startup (spec/60).
+        try:
+            from app.worker.jobs.explorer_insights_jobs import start_explorer_insights_daily
+            start_explorer_insights_daily()
+            logger.info("Explorer insights job ensured on startup")
+        except Exception as exc:
+            logger.warning("Could not ensure Explorer insights job on startup: %s", exc)
 
         # Ensure the daily federal holiday calendar sync is scheduled on startup (spec/56).
         try:

@@ -17,6 +17,7 @@ export const VIEWER_PAGES = [
   "/callback-followups",
   "/signup-intake",
   "/admissions-report",
+  "/explorer-insights",
   "/lead/",
 ];
 
