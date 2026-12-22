@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Iterable
 
-PROMPT_VERSION = "ei-v1"
+# ei-v2 (2026-12-22 hand check): called_about_joining only for the current AI program; declined only for the program;
+# new fact asked_discontinued_program. A new version makes the job read every call again.
+PROMPT_VERSION = "ei-v2"
 DEFAULT_MODEL = "gpt-4o"
 SINCE = "2026-07-01"
 MIN_SECONDS = 60
@@ -57,6 +59,7 @@ Reply with JSON only:
  "blocker": "money|time_commitment|school|job_search|health_personal|later_period|none", "blocker_quote": "", "blocker_when": "",
  "declined": "yes|no", "declined_quote": "",
  "called_about_joining": "yes|no", "called_about_joining_quote": "",
+ "asked_discontinued_program": "yes|no", "discontinued_program": "",
  "enrollment_under_way": "yes|no", "enrollment_under_way_quote": "",
  "asked_to_stop": "yes|no", "asked_to_stop_quote": "",
  "callback_requested": "yes|no", "callback_when": "",
@@ -70,10 +73,11 @@ Reply with JSON only:
 Definitions:
 - real_conversation "no" when: voicemail (machine or message left, no live reply); call_screener (automated screener or phone menu only); wrong_person; barely_spoke (the Explorer says only a few words and nothing about the program); language_barrier; transfer_or_hold (inbound call transferred or on hold, no real exchange about the program follows); garbled (nonsense or unrelated words); dropped (cut off before any real exchange); existing_student (already a Colaberry student, current or past, talking about their account, coursework, payments, loans or support). Then all other fields are "no"/"none"/empty.
 - said_interested "yes" only when the Explorer explicitly says they are interested or want to join, attend or enroll ("I'm interested", "I want to join", "I would like to attend the classes"). "Okay", "sounds good", "thank you" are not enough.
-- next_step: what the Explorer AGREED to on this call: open_house (accepts an invitation, is signed up during the call, or confirms they will join one they are signed up for, including "I'll try to make it"), admissions_call (agrees to a meeting about enrolling), create_account (agrees to create an account or log in to get started), enroll (agrees to complete enrollment or payment steps). A call back only to talk later, or "send me the details", is "none".
+- next_step: what the Explorer AGREED to on this call: open_house (accepts an invitation, is signed up during the call, or confirms they will join one they are signed up for, including "I'll try to make it"), admissions_call (agrees to a meeting about enrolling), create_account (agrees to create an account or log in to get started), enroll (agrees to complete enrollment or payment steps). A call back only to talk later, "send me the details", or agreeing to be SENT instructions or a link (by email or text) is "none"; create_account only when they agree to create the account or log in themselves.
 - blocker: ONLY a concrete reason the Explorer gives for not doing the PROGRAM now: money (can't afford it, no income, waiting for finances), time_commitment (no time for a program over the coming weeks or months because of work, school or family), school, job_search, health_personal, later_period (they name a later time: "next year", "after the holidays", "in March"). NOT a blocker: being busy at the moment of the call, "I'll check my schedule", "I need to research", "I'll think about it", "I haven't decided", "send me the details", "I'll call when I'm ready", "I haven't had time to look at the free videos".
-- declined "yes" when they clearly say no to the program ("I'm going to have to decline", "not interested", "this is not for me").
-- called_about_joining "yes" ONLY on an INBOUND call where the Explorer called to ask about joining, getting started, a class start date, the price or enrolling ("getting started", "when does the class start", "I would like to attend the classes"). Returning a missed call without saying why is "no". Always "no" on OUTBOUND calls.
+- declined "yes" when they clearly say no to the program or to joining ("I'm going to have to decline", "not interested", "this is not for me"). Ending the call because they are annoyed with the caller or the AI agent, or with how it answers, is NOT declining the program: "no".
+- called_about_joining "yes" ONLY on an INBOUND call where the Explorer called to ask about joining, getting started, a class start date, the price or enrolling in Colaberry's CURRENT AI program ("getting started", "when does the class start", "I would like to attend the classes"). Returning a missed call without saying why is "no". Asking for a course Colaberry no longer offers is "no". Always "no" on OUTBOUND calls.
+- asked_discontinued_program "yes" when the Explorer asks for a course Colaberry no longer offers or that is not the AI program (for example data analytics, data science, Python, Power BI, cloud, cybersecurity); discontinued_program names it in a few words.
 - enrollment_under_way "yes" when the call is part of an enrollment already in progress: an enrollment or admissions meeting being held or joined, or the Explorer completing sign-up or payment steps.
 - asked_to_stop "yes" when they ask not to be called or contacted, or to be removed from the list.
 - callback_requested "yes" when they ask to be called at another time; callback_when is the time they gave.
@@ -127,17 +131,24 @@ def _norm(text: str | None) -> str:
     return re.sub(r"[^a-z0-9 ]", "", re.sub(r"\s+", " ", (text or "").lower())).strip()
 
 
+# Words only Colaberry's side says. GHL transcripts have no speaker labels, so the AI sometimes quotes the agent.
+_COLABERRY_WORDS = re.compile(
+    r"advisor will|admissions will|will call you back|will reach out to you|i ?ll register you"
+    r"|you re all set|youre all set|i ve booked your|ive booked your")
+
+
 def quote_in_transcript(quote: str | None, transcript: str | None) -> bool:
-    """True when the AI's quote (its first 40 normalised characters) really appears in the transcript."""
+    """True when the AI's quote (its first 40 normalised characters) really appears in the transcript and is not
+    plainly Colaberry's own words."""
     q = _norm(quote)
-    return bool(q) and q[:40] in _norm(transcript)
+    return bool(q) and q[:40] in _norm(transcript) and not _COLABERRY_WORDS.search(q)
 
 
 # A "time" blocker whose words are about the moment of the call is not a blocker (accuracy checks 1-4, spec/60).
 _MOMENT_WORDS = re.compile(
     r"not a good time|bad time|check (?:my |her |his |the )?(?:schedule|calendar)|align\w* with my (?:current )?schedule"
     r"|call (?:me|you) (?:back|later|tomorrow|on|in|at|monday|tuesday|wednesday|thursday|friday|next)"
-    r"|right now|at the moment|swamped|in a meeting|driving|at work right|busy today|busy now",
+    r"|right now|at the moment|swamped|in a meeting|driving|at work right|busy today|busy now|no time now|time now",
 )
 
 
@@ -180,9 +191,10 @@ def decide(facts: dict | None, transcript: str) -> dict[str, Any]:
         out["intent"] = "not_interested"
     elif _yes(f, "enrollment_under_way") and q("enrollment_under_way"):
         out["intent"] = "interested"
-    elif _val(f, "next_step") in NEXT_STEPS and q("next_step"):
-        out["intent"] = "interested"
-    elif _yes(f, "called_about_joining") and q("called_about_joining"):
+    elif _val(f, "next_step") in NEXT_STEPS and q("next_step") and not (
+            _val(f, "next_step") == "create_account" and out["blocker"]):
+        out["intent"] = "interested"  # a free account alone does not outweigh a reason they named for not now
+    elif _yes(f, "called_about_joining") and q("called_about_joining") and not _yes(f, "asked_discontinued_program"):
         out["intent"] = "interested"
     elif out["blocker"]:
         out["intent"] = "interested_not_now"
@@ -384,6 +396,10 @@ def build_report(rows: list[dict], contacts: dict[str, dict], f: Filters, lo: da
         "questions": count_list("questions"), "objections": count_list("objections"),
         "priorities": count_list("priorities"),
         "blockers": [{"key": k, "count": n} for k, n in blockers.most_common()],
+        "discontinued_asks": {"conversations": sum(1 for r in themed if _yes(r.get("facts") or {}, "asked_discontinued_program")),
+                              "examples": _examples([("x", (r.get("facts") or {}).get("discontinued_program"))
+                                                     for r in themed
+                                                     if _yes(r.get("facts") or {}, "asked_discontinued_program")], per=8).get("x", [])},
         "callbacks": sum(1 for r in real if r.get("callback")),
         "open_house": {k: sum(1 for p in talked if p["open_house"] == k) for k in OPEN_HOUSE},
         "change_after_open_house": [p for p in talked if p["change_after_open_house"]],

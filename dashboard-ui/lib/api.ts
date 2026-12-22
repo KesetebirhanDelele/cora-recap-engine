@@ -875,6 +875,7 @@ export interface ExplorerInsights {
   themes_scope: { intent: ExplorerIntent | null; conversations: number };
   questions: ExplorerTheme[]; objections: ExplorerTheme[]; priorities: ExplorerTheme[];
   blockers: { key: string; count: number }[];
+  discontinued_asks: { conversations: number; examples: string[] };
   callbacks: number;
   open_house: Record<string, number>;
   change_after_open_house: ExplorerPerson[];

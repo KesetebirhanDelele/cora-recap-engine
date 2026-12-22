@@ -182,3 +182,27 @@ needs a new version (calls are then read again).
   number" row is not separate yet: those people fall under "Never reached".
 - Not built in this step: the staff-side reading (discovery, blocker handling) for the findings report; the findings
   report itself (after the backfill and a hand check of 20 calls).
+
+## Hand check after the full read (2026-12-22, 20 random calls, weighted to "interested")
+Sample: 10 interested, 4 unclear, 3 not now, 3 not interested; 15 Cora AI, 3 GHL voice agent, 2 staff. Agreement on
+final intent 17/20 (85%), at the pass line. Unclear 4/4, not now 3/3, not interested 2/3, interested 8/10.
+- Disagreement A (2 calls, both inbound to the GHL voice agent): the caller asked about a program Colaberry no longer
+  offers (data analytics; Python / Power BI / cloud) and was told so; `called_about_joining` = yes made them
+  "interested". Should be unclear. Proposed fix: `called_about_joining` only for the current AI program; a new fact
+  `asked_discontinued_program` (yes/no) shown as a theme.
+- Disagreement B (1 call): a frustrated caller ending the talk with the AI agent ("log the error, have a nice day")
+  was read as declining the program. Should be unclear. Proposed fix: `declined` only when they say no to the
+  program or to joining, not when they end an annoying call.
+- Finding worth the report: several Explorers still ask for the discontinued data analytics course.
+
+## Version ei-v2 (2026-12-22, from the hand check)
+Changes: `called_about_joining` only for the current AI program; new fact `asked_discontinued_program` +
+`discontinued_program` (shown on the page as a count with examples; also stops `called_about_joining` counting);
+`declined` excludes ending a call out of annoyance with the caller or AI agent; being SENT instructions or a link is
+not a next step, and `create_account` does not outweigh a named blocker; "no time now" is about the moment of the
+call; a quote containing plain agent phrases ("advisor will", "will call you back", "I'll register you", "you're all
+set", "I've booked your") is not the Explorer's words.
+Re-check (same 20 calls + 5 staff calls, run on the server with the new rules loaded in a test script, nothing
+written): 24/25 agree with the hand labels. The one difference: the frustrated caller (v1 "not interested") is now
+"not a real conversation (barely spoke)" instead of "unclear". One call flipped between two runs at temperature 0
+(not now -> unclear -> not now): small run-to-run variation remains.

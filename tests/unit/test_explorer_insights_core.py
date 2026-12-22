@@ -202,3 +202,57 @@ def test_report_date_window_excludes_outside_calls():
     rows = [_row("a", 0, "interested"), _row("a", 40, "interested")]
     rep = ei.build_report(rows, {}, ei.Filters(), T0 - timedelta(days=1), T0 + timedelta(days=10))
     assert rep["funnel"]["calls"] == 1
+
+
+# ── ei-v2 (hand check 2026-12-22) ────────────────────────────────────────────
+
+TX2 = ("I need to learn a course like Python and Power BI from you guys, so how can we start the process? "
+       "Neither. I'm good. Thank you. So thank you for your time, log the error, and have a nice day.")
+
+
+def test_prompt_version_bumped_and_prompt_has_new_rules():
+    assert ei.PROMPT_VERSION == "ei-v2"
+    assert "asked_discontinued_program" in ei.PROMPT and "CURRENT AI program" in ei.PROMPT
+    assert "annoyed with the caller" in ei.PROMPT
+
+
+def test_inbound_ask_for_discontinued_course_is_not_interested_signal():
+    f = facts(called_about_joining="yes", called_about_joining_quote="how can we start the process",
+              asked_discontinued_program="yes", discontinued_program="Python and Power BI")
+    assert ei.decide(f, TX2)["intent"] == "unknown"
+
+
+def test_discontinued_ask_does_not_hide_a_real_next_step():
+    f = facts(asked_discontinued_program="yes", next_step="admissions_call",
+              next_step_quote="Neither. I'm good")  # quote present in transcript
+    assert ei.decide(f, TX2)["intent"] == "interested"
+
+
+def test_report_counts_discontinued_asks():
+    rows = [_row("a", 0, "unknown", facts={"asked_discontinued_program": "yes", "discontinued_program": "data analytics"}),
+            _row("b", 1, "interested")]
+    rep = ei.build_report(rows, {}, ei.Filters(), T0 - timedelta(days=1), T0 + timedelta(days=30))
+    assert rep["discontinued_asks"] == {"conversations": 1, "examples": ["data analytics"]}
+
+
+TX3 = ("An admissions advisor will call you back soon to discuss how this program might fit your goals. "
+       "I have no time now, sorry. I'm going to put that on the back burner for a little bit. "
+       "Yeah, that would be great. Thank you.")
+
+
+def test_agent_words_are_not_the_explorers_quote():
+    f = facts(next_step="admissions_call", next_step_quote="An admissions advisor will call you back soon")
+    assert ei.decide(f, TX3)["intent"] == "unknown"
+
+
+def test_no_time_now_is_about_the_moment():
+    f = facts(blocker="time_commitment", blocker_quote="I have no time now, sorry")
+    assert ei.decide(f, TX3)["blocker"] is None
+
+
+def test_free_account_does_not_outweigh_a_named_blocker():
+    f = facts(next_step="create_account", next_step_quote="Yeah, that would be great",
+              blocker="later_period", blocker_quote="put that on the back burner for a little bit")
+    assert ei.decide(f, TX3)["intent"] == "interested_not_now"
+    f2 = dict(f, next_step="admissions_call")
+    assert ei.decide(f2, TX3)["intent"] == "interested"

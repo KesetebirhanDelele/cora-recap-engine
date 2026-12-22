@@ -223,7 +223,9 @@ export default function ExplorerInsightsClient() {
               <div><h3 style={{ ...H2, fontSize: "0.85rem" }}>What holds them back (in their words)</h3>
                 <BarList total={data.themes_scope.conversations}
                   items={data.blockers.map((b) => ({ key: b.key, label: lbl(b.key), count: b.count }))} color="#f59e0b" />
-                <p style={NOTE}>{data.callbacks} conversations ended with a call-back request.</p></div>
+                <p style={NOTE}>{data.callbacks} conversations ended with a call-back request.</p>
+                <p style={NOTE}>{data.discontinued_asks.conversations} conversations asked for a course Colaberry no longer
+                  offers{data.discontinued_asks.examples.length ? `: ${data.discontinued_asks.examples.join(", ")}` : ""}.</p></div>
             </div>
           </div>
 
