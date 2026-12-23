@@ -22,8 +22,6 @@ const NAV_GROUPS: { label: string; category: NavCategory; items: NavItem[] }[] =
     label: "Analytics",
     category: "analytics",
     items: [
-      { href: "/admissions-report",  title: "Admissions Report",   icon: "📋", description: "Weekly executive report: calls, true outcomes (LVM, MBF, connected), failed calls, appointments. PDF and CSV.", category: "analytics" },
-      { href: "/explorer-insights",  title: "Explorer Conversations", icon: "💬", description: "What Explorers say on calls: final intent, questions, priorities, blockers, Open House, and who to contact next. PDF and CSV.", category: "analytics" },
       { href: "/voice-performance-v2", title: "Voice Performance", icon: "🎙️", description: "Date-filtered trends, WoW & call efficiency.", category: "analytics" },
       { href: "/engagement-analysis",  title: "Engagement Analysis", icon: "🤖", description: "Intent, consent & engagement metrics.", category: "analytics" },
       { href: "/conversion-funnel",   title: "Sales Queue",         icon: "📞", description: "Priority-ranked calls with scoring, recording & outcome logging.", category: "analytics" },
@@ -33,6 +31,8 @@ const NAV_GROUPS: { label: string; category: NavCategory; items: NavItem[] }[] =
       { href: "/explorer-queue", title: "Explorer Call Queue", icon: "📞", description: "Rose's ranked call list: queue size, who was called, nightly runs.", category: "analytics" },
       { href: "/callback-followups", title: "Call-back Follow-ups", icon: "☎️", description: "Leads who asked for a person: bookings, staff alerts, who was reached, and approvals.", category: "analytics" },
       { href: "/signup-intake",       title: "Sign-up Intake",      icon: "🧲", description: "New sign-ups per day (Explorer vs Open House) and how many have an email or a phone.", category: "analytics" },
+      { href: "/admissions-report",  title: "Admissions Report",   icon: "📋", description: "Weekly executive report: calls, true outcomes (LVM, MBF, connected), failed calls, appointments. PDF and CSV.", category: "analytics" },
+      { href: "/explorer-insights",  title: "Explorer Conversations", icon: "💬", description: "What Explorers say on calls: final intent, questions, priorities, blockers, Open House, and who to contact next. PDF and CSV.", category: "analytics" },
     ],
   },
   {

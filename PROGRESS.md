@@ -4089,3 +4089,7 @@ Kes's inputs: (1) booking is only for leads who ask for a person or an in-depth 
 - The job reads new Explorer calls each day at 14:00 UTC, settles non-conversations by rules, sends real conversations to gpt-4o (ei-v2), and writes only to explorer_call_insights. No contact, GHL or dialing changes. Last 14 days: 233 calls, 15 conversations (about 1 AI read a day). Cap 200 calls per run.
 - First live run: 2026-12-23 14:00 UTC (job pending, confirmed). Not verified yet: its result (check scheduled_jobs status, the logged counts, no explorer_insights_* exceptions).
 - Ali email: Gmail draft (not sent) with the analysis attached as Explorer_Call_Analysis_Dec2026.md and the "Data Analytics with AI" course pitch. The page /explorer-insights has still not been opened in a browser.
+
+## 2026-12-23 - Home page: Admissions Report and Explorer Conversations moved to the end of Analytics
+- Kes asked for the two tiles at the bottom right of the Analytics section. dashboard-ui/app/page.tsx: the two entries moved from first to last (after Sign-up Intake). No other change. The grid is auto-fill, so they are the last two tiles; exactly bottom-right only when the last row is full (depends on screen width).
+- Checks: frontend type check passes; no tests depend on tile order. Not viewed in a browser before deploy. Frontend-only: redeploy rebuilds the frontend service only.
