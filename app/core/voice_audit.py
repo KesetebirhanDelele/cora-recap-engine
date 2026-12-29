@@ -61,7 +61,9 @@ _SPOKEN_LINK_PATH = re.compile(
 
 
 def _scannable(text: str, brand_phrases: tuple[str, ...]) -> str:
-    return _SPOKEN_LINK_PATH.sub(" ", _SPOKEN_APPROVED_LINK.sub(" ", ca.strip_brand(text, brand_phrases)))
+    # Transcripts may write the spoken address with a non-breaking hyphen ("start\u2011free", real call 2026-12-28).
+    said = offer.plain_hyphens(ca.strip_brand(text, brand_phrases))
+    return _SPOKEN_LINK_PATH.sub(" ", _SPOKEN_APPROVED_LINK.sub(" ", said))
 
 
 @dataclass(frozen=True)

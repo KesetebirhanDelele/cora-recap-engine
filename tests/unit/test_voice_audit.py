@@ -96,6 +96,10 @@ def test_caller_context_always_keeps_the_last_line_and_fits_what_the_judge_reads
     "Go to Training Dot Colaberry Dot Com Slash Start Hyphen Free.",
     "You can sign up at training dot colaberry dot com slash start-free, with no payment needed.",   # real call, 2026-12-04
     "It is our site, slash start dash free.",
+    # real call, 2026-12-28: the transcript wrote the address with a non-breaking hyphen
+    "Explorer plan with $0 to start and no payment needed, at training dot colaberry dot com slash start\u2011free. If you",
+    "Go to training.colaberry.com/start\u2010free to begin.",
+    "It is our site, slash start\u2011free.",
 ])
 def test_the_approved_link_may_be_said_or_written(said):
     assert va.scan_call("bot:" + said, TERMS) is None
@@ -122,6 +126,9 @@ def test_free_said_outside_the_link_is_still_flagged(raw):
     "Create a free account at my free AI class dot com.",                                    # the old domain
     "Go to training dot colaberry dot com slash start dash free dash trial.",                # a different path
     "Start free today at training dot colaberry dot com slash start dash free.",             # the WORD outside the link
+    "Start free today at training dot colaberry dot com slash start\u2011free.",              # same, look-alike hyphen
+    "Go to training dot colaberry dot com slash start\u2011free\u2011trial.",                   # a different path
+    "It is a risk\u2011free plan.",
 ])
 def test_free_outside_the_approved_link_is_flagged(said):
     f = va.scan_call("bot:" + said, TERMS)

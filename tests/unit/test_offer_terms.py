@@ -126,3 +126,18 @@ def test_approved_start_free_link_is_not_flagged(text):
 ])
 def test_free_outside_the_approved_link_still_flagged(text):
     assert "free" in offer.forbidden_hits(text, TERMS), text
+
+
+# Look-alike hyphens (alert 2026-12-28): words are matched whichever hyphen is used; the typed link is not, because it is a dead link.
+@pytest.mark.parametrize("hyphen", ["\u2010", "\u2011", "\u2212", "\ufe63", "\uff0d"])
+def test_lookalike_hyphens_in_words_and_in_the_typed_link(hyphen):
+    assert "full-stack" in offer.forbidden_hits(f"Our full{hyphen}stack course", TERMS)
+    assert "free" in offer.forbidden_hits(f"A risk{hyphen}free start", TERMS)
+    assert "free" in offer.forbidden_hits(f"Go to https://training.colaberry.com/start{hyphen}free", TERMS)
+    assert "free" in offer.forbidden_hits(f"Go to https://training.colaberry.com/start-free{hyphen}trial", TERMS)
+    assert offer.plain_hyphens(f"a{hyphen}b") == "a-b"
+
+
+@pytest.mark.parametrize("dash", ["\u2013", "\u2014"])
+def test_a_real_dash_after_the_approved_link_does_not_flag_it(dash):
+    assert offer.forbidden_hits(f"Go to https://training.colaberry.com/start-free{dash}no card needed", TERMS) == []

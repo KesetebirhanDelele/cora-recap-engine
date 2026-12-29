@@ -80,12 +80,24 @@ _TERM_EXCEPTIONS: dict[str, tuple[str, str]] = {
 # Colaberry's own $0 sign-up link. Its path contains the word "free" but it is the approved link (Kes 2026-10-20), so it is
 # removed before the scan. Only this exact path: "/start-free-trial", "/start-free2" and other hosts still hit.
 _ALLOWED_FREE_LINK = re.compile(
-    r"(?:https?://)?(?:www\.)?training\.colaberry\.com/start-free(?![a-z0-9-])(?:/|\?[^\s\"'<>]*)?")
+    r"(?:https?://)?(?:www\.)?training\.colaberry\.com/start-free(?![a-z0-9\u2010\u2011\u2212\ufe63\uff0d-])(?:/|\?[^\s\"'<>]*)?")
+
+
+# Characters that look like "-" but are not it: hyphen, non-breaking hyphen, minus, small and full-width hyphen. AI-written text and
+# GHL transcripts use them ("start\u2011free", "full\u2011stack"). En and em dashes are punctuation between words, so they are left alone.
+_LOOKALIKE_HYPHENS = re.compile("[\u2010\u2011\u2212\ufe63\uff0d]")
+
+
+def plain_hyphens(text: str | None) -> str:
+    """`text` with every look-alike hyphen written as "-"."""
+    return _LOOKALIKE_HYPHENS.sub("-", text or "")
 
 
 def forbidden_hits(text: str | None, terms: tuple[str, ...]) -> list[str]:
-    """Forbidden terms present in `text` (whole words / phrases, case-insensitive; see _TERM_EXCEPTIONS and _ALLOWED_FREE_LINK)."""
-    t = re.sub(r"\s+", " ", _ALLOWED_FREE_LINK.sub(" ", (text or "").lower()))
+    """Forbidden terms present in `text` (whole words / phrases, case-insensitive; see _TERM_EXCEPTIONS and _ALLOWED_FREE_LINK).
+    The approved link is matched BEFORE look-alike hyphens are normalised, on purpose: typed with one, the address is a dead
+    link (404, checked 2026-12-28), so it must stay flagged. Calls, where the address is spoken, are handled in voice_audit."""
+    t = re.sub(r"\s+", " ", plain_hyphens(_ALLOWED_FREE_LINK.sub(" ", (text or "").lower())))
     hits = []
     for term in terms:
         pre, post = _TERM_EXCEPTIONS.get(term, ("", ""))
